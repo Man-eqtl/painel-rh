@@ -92,12 +92,14 @@ Paginas.inicio = async (alvo) => {
     if (ehAdmin()) cs.push({ href: '#/admin', icone: 'admin', titulo: 'Configurar a Rotina', desc: 'Atividades, metas por líder e espaço das fotos' });
     secoes.push({ chave: 'rot', cor: COR_ROT, icone: 'rotina', titulo: 'Rotina do Líder', sub: 'Disciplina operacional e aderência à rotina', cs });
   }
-  // Banco de Horas (por enquanto abre o sistema atual)
+  // Banco de Horas
   if (temBH()) {
-    const cs = [];
-    if (CONFIG.BH_URL) cs.push({ href: CONFIG.BH_URL, externo: true, icone: 'relogio', titulo: 'Painel do Banco de Horas', desc: 'Saldos, folgas por dia, escala e pontos de atenção', id: 'bh-painel' });
-    else cs.push({ href: '#/inicio', icone: 'relogio', titulo: 'Banco de Horas', desc: 'Endereço do sistema ainda não configurado (BH_URL em js/config.js)' });
-    secoes.push({ chave: 'bh', cor: COR_BH, icone: 'relogio', titulo: 'Banco de Horas', sub: 'Saldos, folgas e aprovações · as telas novas chegam na próxima etapa', cs });
+    const cs = [
+      { href: '#/bh', icone: 'relogio', titulo: 'Painel do Banco de Horas', desc: 'Saldos, folgas por dia, escala e pontos de atenção', id: 'bh-painel' },
+      { href: '#/bh?confirmar', icone: 'check', titulo: 'Folgas a confirmar', desc: 'Folgas com data passada: realizada, parcial ou não aconteceu', id: 'bh-confirmar' },
+    ];
+    if (App.bh.perfil === 'administrador') cs.push({ href: '#/bh-importar', icone: 'baixar', titulo: 'Importar ponto semanal', desc: 'Planilha do ponto (banco 1012): atualiza os saldos', id: 'bh-importar' });
+    secoes.push({ chave: 'bh', cor: COR_BH, icone: 'relogio', titulo: 'Banco de Horas', sub: 'Saldos, folgas e importação do ponto', cs });
   }
   // Administração do portal
   if (ehPortalAdmin()) {
@@ -117,7 +119,7 @@ Paginas.inicio = async (alvo) => {
     if (pedidos) pend.push(`<a class="lb-p quente" href="#/pessoas?pedidos"><b>${pedidos}</b><div><div class="t">Pedidos de acesso</div><div class="d">Administração · aguardando você</div></div></a>`);
     if (rotHoje && App.eu?.segue_rotina) pend.push(`<a class="lb-p ${rotHoje.feitas < rotHoje.total ? 'quente' : ''}" href="#/rotina"><b>${rotHoje.feitas}/${rotHoje.total}</b><div><div class="t">Sua rotina de hoje</div><div class="d">${rotHoje.feitas < rotHoje.total ? 'Fecha às 23:59' : 'Tudo registrado'}</div></div></a>`);
     if (rotMes && rotMes.aderencia != null && ehGestor()) pend.push(`<a class="lb-p" href="#/dashboard"><b style="color:${COR_FAIXA[faixa(rotMes.aderencia)]}">${pct(rotMes.aderencia)}</b><div><div class="t">Aderência dos líderes</div><div class="d">Rotina do Líder · ${MESES[Number(h.slice(5, 7)) - 1].toLowerCase()}</div></div></a>`);
-    if (bhInfo?.pendentes) pend.push(`<a class="lb-p quente" href="${esc(CONFIG.BH_URL || '#/inicio')}" ${CONFIG.BH_URL ? 'target="_blank" rel="noopener"' : ''}><b>${bhInfo.pendentes}</b><div><div class="t">Folgas a confirmar</div><div class="d">Banco de Horas · data já passou</div></div></a>`);
+    if (bhInfo?.pendentes) pend.push(`<a class="lb-p quente" href="#/bh?confirmar"><b>${bhInfo.pendentes}</b><div><div class="t">Folgas a confirmar</div><div class="d">Banco de Horas · data já passou</div></div></a>`);
     alvo.querySelector('#lb-pend').innerHTML = pend.join('');
     alvo.querySelector('#lb-pend').classList.toggle('oculto', !pend.length);
   };
@@ -146,10 +148,15 @@ Paginas.inicio = async (alvo) => {
     pedidos = count || 0;
     if (pedidos) stat('adm', 'adm-pedidos', `${pedidos} aguardando`, 'quente');
   }));
-  if (temBH()) tarefas.push(sb.from('v_colaborador').select('saldo_elevado,folgas_pendentes').then(({ data }) => {
+  if (temBH()) tarefas.push(sb.from('v_colaborador').select('saldo_elevado,folgas_pendentes').eq('ativo', true).then(({ data }) => {
     if (!data) return;
     bhInfo = { pessoas: data.length, elevado: data.filter((x) => x.saldo_elevado).length, pendentes: data.reduce((s, x) => s + (x.folgas_pendentes || 0), 0) };
     stat('bh', 'bh-painel', `${bhInfo.pessoas} pessoas · ${bhInfo.elevado} com saldo elevado`);
+    stat('bh', 'bh-confirmar', bhInfo.pendentes ? `${bhInfo.pendentes} aguardando` : 'Nada pendente', bhInfo.pendentes ? 'quente' : '');
+  }));
+  if (App.bh?.perfil === 'administrador') tarefas.push(sb.from('importacao').select('data_referencia').eq('status', 'confirmada').order('data_referencia', { ascending: false }).limit(1).then(({ data }) => {
+    const d = data?.[0]?.data_referencia;
+    if (d) stat('bh', 'bh-importar', `Saldo vigente: ${fmtData(d)}`, (Date.parse(hojeSP()) - Date.parse(d)) / 864e5 > 9 ? 'quente' : '');
   }));
   await Promise.allSettled(tarefas);
   desenhar();

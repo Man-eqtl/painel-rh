@@ -600,9 +600,10 @@ function itensMenu() {
     }
     if (ehAdmin()) itens.push({ rota: 'admin', rot: 'Configurar a Rotina', ic: 'admin' });
   }
-  if (temBH() && CONFIG.BH_URL) {
+  if (temBH()) {
     itens.push({ sep: 'Banco de Horas' });
-    itens.push({ href: CONFIG.BH_URL, rot: 'Abrir o Banco de Horas', ic: 'relogio' });
+    itens.push({ rota: 'bh', rot: 'Painel do BH', ic: 'relogio' });
+    if (App.bh.perfil === 'administrador') itens.push({ rota: 'bh-importar', rot: 'Importar ponto', ic: 'baixar' });
   }
   if (ehPortalAdmin()) {
     itens.push({ sep: 'Administração' });
