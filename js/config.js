@@ -7,7 +7,8 @@ window.CONFIG = {
   SUPABASE_URL: 'https://bbhgtflzxzttvrvahzkm.supabase.co',
   SUPABASE_ANON_KEY: 'sb_publishable_hh9DAmkC7wBr-yFiCJAe4Q_2erkIfO3',
   DOMINIO_EMAIL: 'equatorialenergia.com.br',
-
+  FUNCAO_ACESSO: 'smooth-task',
+  
   // Por quantos dias os arquivos de evidência da Rotina ficam guardados
   DIAS_GUARDA_EVIDENCIA: 45,
 
