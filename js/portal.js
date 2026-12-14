@@ -7,9 +7,18 @@
 async function chamarFuncaoAcesso(corpo) {
   const { data, error } = await sb.functions.invoke('rotina-acesso', { body: corpo });
   if (error) {
-    let msg = error.message;
-    try { const j = await error.context.json(); if (j?.erro) msg = j.erro; } catch { /* sem corpo */ }
-    if (/Failed to send|not found|404/i.test(msg)) msg = 'A função "rotina-acesso" não respondeu. Confira se ela foi publicada no Supabase (Edge Functions).';
+    const status = error.context?.status;
+    let detalhe = '';
+    try { const j = await error.context.clone().json(); detalhe = j?.erro || j?.message || j?.msg || JSON.stringify(j); }
+    catch { try { detalhe = await error.context.text(); } catch { /* sem corpo */ } }
+    console.error('rotina-acesso', error.name, status, detalhe, error);
+    let msg;
+    if (error.name === 'FunctionsFetchError') msg = 'O navegador não conseguiu chamar a função "rotina-acesso" (não existe neste projeto, quebrou ao iniciar ou foi bloqueada pela rede/CORS). Veja o teste no guia.';
+    else if (status === 404) msg = 'A função "rotina-acesso" não existe neste projeto do Supabase. Confira o nome em Edge Functions (tudo minúsculo, com hífen).';
+    else if (status === 401) msg = `A função recusou o login (401): ${detalhe || 'confira o "Verify JWT"'}. Saia e entre de novo; se continuar, veja o guia.`;
+    else if (status === 403) msg = detalhe || 'Só o administrador pode fazer isso.';
+    else if (status >= 500) msg = `A função deu erro (${status}): ${detalhe || 'veja os Logs da função no Supabase'}.`;
+    else msg = detalhe || error.message;
     throw new Error(msg);
   }
   if (data?.erro) throw new Error(data.erro);
