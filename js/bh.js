@@ -4,8 +4,10 @@
    ===================================================================== */
 'use strict';
 
-const BH_ABERTAS = ['programada', 'reprogramada', 'pendente'];
-const BH_STATUS = { programada: 'Programada', reprogramada: 'Reprogramada', pendente: 'Pendente', realizada: 'Realizada', parcial: 'Parcialmente realizada', cancelada: 'Cancelada' };
+const BH_ABERTAS = ['programada', 'reprogramada', 'pendente'];   // entram no saldo projetado
+const BH_APROVADAS = ['programada', 'reprogramada'];              // aprovadas, ainda não confirmadas
+const BH_INATIVA = ['cancelada', 'recusada'];
+const BH_STATUS = { programada: 'Programada', reprogramada: 'Reprogramada', pendente: 'Aguardando aprovação', realizada: 'Realizada', parcial: 'Parcialmente realizada', cancelada: 'Cancelada', recusada: 'Recusada' };
 const BH_MOD = { dia: 'Dia inteiro', meio_periodo: 'Meio período', horas: 'Horas' };
 const BH_SEM = ['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom'];
 const BH_MES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -48,7 +50,7 @@ async function bhCarregar(forcar = false) {
   if (!forcar && BH.dados && Date.now() - BH.quando < 120000) return BH.dados;
   const [pessoas, folgas, un, fer, par, jor] = await Promise.all([
     buscarTudo(() => sb.from('v_colaborador').select('*').order('nome').order('id')),
-    buscarTudo(() => sb.from('folga').select('id,colaborador_id,data,modalidade,horas_previstas,horas_realizadas,status,justificativa,versao').order('data').order('id')),
+    buscarTudo(() => sb.from('folga').select('id,colaborador_id,data,modalidade,horas_previstas,horas_realizadas,status,justificativa,versao,origem,pedido_em,decidido_em,decisao_motivo,cancelado_por,cancelado_em').order('data').order('id')),
     sb.from('unidade').select('id,nome,tipo,pai_id,responsavel').order('id'),
     sb.from('feriado').select('data,nome,unidade_id').order('data'),
     sb.from('parametro').select('chave,unidade_id,valor'),
@@ -95,7 +97,7 @@ function bhCalcular(D, st) {
   let escopo = D.pessoas.slice();
   if (st.regional) escopo = escopo.filter((p) => p.regional === st.regional);
   if (st.base) escopo = escopo.filter((p) => p.unidade === st.base);
-  const validas = D.folgas.filter((f) => f.status !== 'cancelada' && f.data >= st.de && f.data <= st.ate);
+  const validas = D.folgas.filter((f) => !BH_INATIVA.includes(f.status) && f.data >= st.de && f.data <= st.ate);
   const prog = {};
   validas.filter((f) => BH_ABERTAS.includes(f.status)).forEach((f) => {
     const x = (prog[f.colaborador_id] ||= { h: 0, n: 0 }); x.h += f.horas_previstas; x.n += 1;
@@ -119,8 +121,9 @@ function bhCalcular(D, st) {
     const [d, g] = k.split('|'); const lim = D.limites[g];
     if (lim && s.size >= lim) (conc[d] ||= []).push(`${g}: ${s.size} pessoas, limite ${lim}`);
   });
-  const aConfirmar = D.folgas.filter((f) => ids.has(f.colaborador_id) && BH_ABERTAS.includes(f.status) && f.data < hoje);
-  return { escopo, P, validas, conc, aConfirmar, ids, porId };
+  const aConfirmar = D.folgas.filter((f) => ids.has(f.colaborador_id) && BH_APROVADAS.includes(f.status) && f.data < hoje);
+  const pedidos = D.folgas.filter((f) => ids.has(f.colaborador_id) && f.status === 'pendente');
+  return { escopo, P, validas, conc, aConfirmar, pedidos, ids, porId };
 }
 
 /* ---------- Página: Painel do Banco de Horas ---------- */
@@ -186,6 +189,7 @@ Paginas.bh = async (alvo) => {
     const nNeg = P.filter((p) => p.saldo_atual < 0).length;
     if (nNeg) pontos.push(`<b>${nNeg}</b> já estão com saldo negativo`);
     if (C.aConfirmar.length) pontos.push(`<b>${C.aConfirmar.length}</b> folgas com data passada aguardando confirmação de realização`);
+    if (C.pedidos.length) pontos.push(`<b>${C.pedidos.length}</b> pedido(s) de folga aguardando aprovação${bhDecide() ? ' (veja em Aprovações)' : ''}`);
     const nConc = Object.keys(C.conc).length;
     if (nConc) pontos.push(`<b>${nConc}</b> dia(s) com concentração de folgas acima do limite: ${Object.keys(C.conc).sort().map((d) => `${rotDia(d)} (${C.conc[d].join('; ')})`).map(esc).join(' · ')}`);
     const nJor = P.filter((p) => !p.jornada_confirmada).length;
@@ -309,7 +313,7 @@ function bhAbaDias(el, D, C) {
 /* ----- aba Escala ----- */
 function bhAbaEscala(el, D, C, { recarregar }) {
   const P = C.P; const ids = new Set(P.map((p) => p.id));
-  const f = D.folgas.filter((x) => x.status !== 'cancelada' && ids.has(x.colaborador_id));
+  const f = D.folgas.filter((x) => !BH_INATIVA.includes(x.status) && ids.has(x.colaborador_id));
   const idx = new Map(f.map((x) => [`${x.colaborador_id}|${x.data}`, x]));
   const dias = bhDiasPeriodo(stBH.de, stBH.ate, new Set(f.filter((x) => x.data >= stBH.de && x.data <= stBH.ate).map((x) => x.data)));
   const nac = new Set(D.feriados.filter((x) => x.unidade_id == null).map((x) => x.data));
@@ -318,13 +322,13 @@ function bhAbaEscala(el, D, C, { recarregar }) {
     .forEach((p) => (grupos[p.unidade === p.regional ? p.unidade : `${p.unidade} · ${p.regional}`] ||= []).push(p));
   const cab = dias.map((d) => `<th class="${nac.has(d) ? 'h' : ''}">${Number(d.slice(8, 10))}<br>${BH_SEM[semanaSeg(d)]}</th>`).join('');
   el.innerHTML = `<div class="card"><div class="card-tit">Escala de folgas por pessoa</div><div class="card-sub">Uma linha por colaborador e um quadradinho por dia. Passe o mouse para ver as horas; clique no nome para abrir a ficha.</div>
-    <div class="bh-lg"><span><i style="background:${BH_COR.azul}"></i>Folga (dia inteiro)</span><span><i style="background:#4F86B8"></i>Folga em horas</span><span><i style="background:${BH_COR.verde}"></i>Realizada</span><span><i style="background:#D0D5DD"></i>Feriado</span></div>
+    <div class="bh-lg"><span><i style="background:${BH_COR.azul}"></i>Folga (dia inteiro)</span><span><i style="background:#4F86B8"></i>Folga em horas</span><span><i style="background:${BH_COR.verde}"></i>Realizada</span><span><i style="background:repeating-linear-gradient(45deg,#7FB8E8 0 3px,#fff 3px 6px);border:1px solid #7FB8E8"></i>Pedido aguardando</span><span><i style="background:#D0D5DD"></i>Feriado</span></div>
     <div class="bh-scroll"><table class="bh-esc"><thead><tr><th></th>${cab}<th style="text-align:right;padding-left:10px">Saldo após</th></tr></thead><tbody>
     ${Object.entries(grupos).map(([tit, ps]) => `<tr class="gb"><td colspan="${dias.length + 2}">${esc(tit)}</td></tr>${ps.map((p) => {
       const fer = bhFeriadosPessoa(D, p);
       return `<tr><td class="rl clicavel" data-ficha="${p.id}">${esc(nomeBonito(p.nome))}</td>${dias.map((d) => {
         const r = idx.get(`${p.id}|${d}`);
-        if (r) { const real = ['realizada', 'parcial'].includes(r.status); return `<td class="c"><i class="${real ? 'ok' : r.modalidade === 'dia' ? 'x' : 'hr'}" title="${esc(`${rotDia(d)} · folga ${fmtN(r.horas_previstas)} h · ${BH_STATUS[r.status].toLowerCase()}`)}"></i></td>`; }
+        if (r) { const real = ['realizada', 'parcial'].includes(r.status); return `<td class="c"><i class="${real ? 'ok' : r.status === 'pendente' ? 'pd' : r.modalidade === 'dia' ? 'x' : 'hr'}" title="${esc(`${rotDia(d)} · folga ${fmtN(r.horas_previstas)} h · ${BH_STATUS[r.status].toLowerCase()}`)}"></i></td>`; }
         if (fer[d]) return `<td class="c"><i class="f" title="${esc(`${rotDia(d)} · ${fer[d]}`)}"></i></td>`;
         return `<td class="c"><i title="${rotDia(d)}"></i></td>`;
       }).join('')}<td class="sa ${clsSaldo(p.apos)}">${sg(p.apos)}</td></tr>`;
@@ -392,7 +396,7 @@ async function bhFicha(id, recarregar) {
   const p = C.escopo.find((x) => x.id === id) || { ...p0, prog: 0, apos: p0.saldo_atual };
   const hoje = hojeSP();
   const fol = D.folgas.filter((f) => f.colaborador_id === id).sort((a, b) => a.data.localeCompare(b.data));
-  const ativas = fol.filter((f) => f.status !== 'cancelada');
+  const ativas = fol.filter((f) => !BH_INATIVA.includes(f.status));
   const fer = bhFeriadosPessoa(D, p);
   const datas = [...ativas.map((f) => f.data), stBH.de, stBH.ate].sort();
   const ini = inicioMes(datas[0]); const fim = fimMes(datas[datas.length - 1]);
@@ -407,7 +411,7 @@ async function bhFicha(id, recarregar) {
     cel.push(`<div class="${cls}"><div class="bh-top"><span>${rot}</span></div><div style="font-weight:600;font-size:11.5px">${txt}</div></div>`);
   }
   const ed = bhPodeEditar();
-  const situacao = (f) => (BH_ABERTAS.includes(f.status) && f.data < hoje ? '<span class="selo s-em_andamento">A confirmar</span>' : `<span class="selo ${f.status === 'cancelada' ? 's-na' : ['realizada', 'parcial'].includes(f.status) ? 's-concluido' : 's-pendente'}">${BH_STATUS[f.status]}</span>`);
+  const situacao = (f) => (BH_APROVADAS.includes(f.status) && f.data < hoje ? '<span class="selo s-em_andamento">A confirmar</span>' : `<span class="selo ${BH_INATIVA.includes(f.status) ? 's-na' : f.status === 'pendente' ? 's-em_andamento' : ['realizada', 'parcial'].includes(f.status) ? 's-concluido' : 's-pendente'}">${BH_STATUS[f.status]}</span>`);
   const m = abrirModal({
     titulo: esc(nomeBonito(p.nome)), largo: true,
     corpo: `<div class="small muted" style="margin-top:-6px">Matrícula ${esc(p.matricula)} · ${esc(p.unidade === p.regional ? p.unidade : `${p.unidade} · ${p.regional}`)} · executivo ${esc(p.executivo || '—')} · jornada ${fmtN(p.jornada_horas)} h${p.jornada_confirmada ? '' : ' (a confirmar)'}</div>
@@ -415,12 +419,12 @@ async function bhFicha(id, recarregar) {
         <div class="kpi" style="--kpi-cor:#2F6F9F"><div class="kpi-rot">Saldo atual</div><div class="kpi-val ${clsSaldo(p.saldo_atual)}">${fmtH(p.saldo_atual, 1)}</div></div>
         <div class="kpi" style="--kpi-cor:#1A4468"><div class="kpi-rot">Folgas no período</div><div class="kpi-val">${fmtH(p.prog, 1)}</div></div>
         <div class="kpi" style="--kpi-cor:#5E7489"><div class="kpi-rot">Saldo após as folgas</div><div class="kpi-val ${clsSaldo(p.apos)}">${fmtH(p.apos, 1)}</div></div>
-        <div class="kpi" style="--kpi-cor:#D99A1E"><div class="kpi-rot">Folgas a confirmar</div><div class="kpi-val">${fol.filter((f) => BH_ABERTAS.includes(f.status) && f.data < hoje).length}</div></div></div>
+        <div class="kpi" style="--kpi-cor:#D99A1E"><div class="kpi-rot">Folgas a confirmar</div><div class="kpi-val">${fol.filter((f) => BH_APROVADAS.includes(f.status) && f.data < hoje).length}</div></div></div>
       <div class="bh-cal mt">${BH_SEM.map((s) => `<div class="bh-h">${s}</div>`).join('')}${cel.join('')}</div>
       <div class="card-tit mt" style="display:flex;justify-content:space-between;align-items:center">Folgas${ed ? `<button class="btn btn-peq btn-primario" id="fx-nova">${ic('mais')} Programar folga</button>` : ''}</div>
-      ${fol.length ? `<div class="tabela-wrap mt-s"><table class="tabela"><thead><tr><th>Data</th><th>Modalidade</th><th class="r">Previstas</th><th class="r">Realizadas</th><th>Situação</th><th>Justificativa</th>${ed ? '<th></th>' : ''}</tr></thead><tbody>
-        ${fol.slice().reverse().map((f) => `<tr style="${f.status === 'cancelada' ? 'opacity:.55' : ''}"><td class="nowrap"><b>${fmtData(f.data)}</b> <span class="small muted">${BH_SEM[semanaSeg(f.data)]}</span></td><td>${BH_MOD[f.modalidade]}</td><td class="r num">${fmtN(f.horas_previstas)}</td><td class="r num">${f.horas_realizadas != null ? fmtN(f.horas_realizadas) : ''}</td><td>${situacao(f)}</td><td class="small" style="max-width:220px">${esc(f.justificativa || '')}</td>
-          ${ed ? `<td class="r nowrap">${BH_ABERTAS.includes(f.status) ? `${f.data <= hoje ? `<button class="btn btn-peq" data-conf="${f.id}" title="Confirmar realização">${ic('check')}</button> ` : ''}<button class="btn btn-peq" data-repr="${f.id}" title="Reprogramar">${ic('cal')}</button> <button class="btn btn-peq btn-perigo" data-canc="${f.id}" title="Cancelar">${ic('x')}</button>` : ''}</td>` : ''}</tr>`).join('')}
+      ${fol.length ? `<div class="tabela-wrap mt-s"><table class="tabela"><thead><tr><th>Data</th><th>Modalidade</th><th class="r">Previstas</th><th class="r">Realizadas</th><th>Situação</th><th>Justificativa</th>${ed || bhDecide() ? '<th></th>' : ''}</tr></thead><tbody>
+        ${fol.slice().reverse().map((f) => `<tr style="${BH_INATIVA.includes(f.status) ? 'opacity:.55' : ''}"><td class="nowrap"><b>${fmtData(f.data)}</b> <span class="small muted">${BH_SEM[semanaSeg(f.data)]}</span></td><td>${BH_MOD[f.modalidade]}</td><td class="r num">${fmtN(f.horas_previstas)}</td><td class="r num">${f.horas_realizadas != null ? fmtN(f.horas_realizadas) : ''}</td><td>${situacao(f)}</td><td class="small" style="max-width:220px">${esc(f.justificativa || '')}</td>
+          ${ed || bhDecide() ? `<td class="r nowrap">${f.status === 'pendente' && bhDecide() ? `<button class="btn btn-peq btn-primario" data-aprov="${f.id}">${ic('check')} Aprovar</button> <button class="btn btn-peq btn-perigo" data-recus="${f.id}">Recusar</button>` : ed && BH_APROVADAS.includes(f.status) ? `${f.data <= hoje ? `<button class="btn btn-peq" data-conf="${f.id}" title="Confirmar realização">${ic('check')}</button> ` : ''}<button class="btn btn-peq" data-repr="${f.id}" title="Reprogramar">${ic('cal')}</button> <button class="btn btn-peq btn-perigo" data-canc="${f.id}" title="Cancelar">${ic('x')}</button>` : ''}</td>` : ''}</tr>`).join('')}
         </tbody></table></div>` : '<div class="small muted mt-s">Sem folgas registradas.</div>'}`,
     rodape: '<button class="btn" data-fechar>Fechar</button>',
   });
@@ -430,6 +434,8 @@ async function bhFicha(id, recarregar) {
   m.querySelectorAll('[data-conf]').forEach((b) => b.onclick = () => bhModalRealizacao(achar(b.dataset.conf), depois));
   m.querySelectorAll('[data-repr]').forEach((b) => b.onclick = () => bhModalReprogramar(achar(b.dataset.repr), depois));
   m.querySelectorAll('[data-canc]').forEach((b) => b.onclick = () => bhModalCancelar(achar(b.dataset.canc), depois));
+  m.querySelectorAll('[data-aprov]').forEach((b) => b.onclick = () => bhDecidir(achar(b.dataset.aprov), true, depois));
+  m.querySelectorAll('[data-recus]').forEach((b) => b.onclick = () => bhDecidir(achar(b.dataset.recus), false, depois));
 }
 
 /* ---------- gravações de folga ---------- */
@@ -463,10 +469,10 @@ function bhModalFolga(p, D, depois) {
     const d = data.value; const h = Number(horas.value) || 0; const msgs = [];
     if (d && semanaSeg(d) >= 5) msgs.push('A data cai num fim de semana.');
     const fer = bhFeriadosPessoa(D, p); if (fer[d]) msgs.push(`A data é feriado (${fer[d]}).`);
-    if (D.folgas.some((f) => f.colaborador_id === p.id && f.data === d && f.status !== 'cancelada')) msgs.push('Já existe uma folga desta pessoa neste dia.');
+    if (D.folgas.some((f) => f.colaborador_id === p.id && f.data === d && !BH_INATIVA.includes(f.status))) msgs.push('Já existe uma folga desta pessoa neste dia.');
     const lim = D.limites[p.regional];
     if (lim && d) {
-      const n = new Set(D.folgas.filter((f) => f.data === d && f.status !== 'cancelada' && D.pessoas.find((x) => x.id === f.colaborador_id)?.regional === p.regional).map((f) => f.colaborador_id)).size;
+      const n = new Set(D.folgas.filter((f) => f.data === d && !BH_INATIVA.includes(f.status) && D.pessoas.find((x) => x.id === f.colaborador_id)?.regional === p.regional).map((f) => f.colaborador_id)).size;
       if (n + 1 >= lim) msgs.push(`Concentração: ${p.regional} ficaria com ${n + 1} pessoas de folga neste dia (limite ${lim}).`);
     }
     if (p.apos - h < -0.005) msgs.push(`Com esta folga, o saldo fica em ${fmtN(p.apos - h)} h.`);
@@ -753,3 +759,209 @@ async function imHistorico(alvo) {
     bhInvalidar(); toast('Importação desfeita.'); imHistorico(alvo);
   });
 }
+
+/* =====================================================================
+   Pedido de folga: decisão do gestor, Minhas horas (colaborador) e Aprovações
+   ===================================================================== */
+async function bhDecidir(f, aprovar, depois) {
+  let motivo = null;
+  if (!aprovar) {
+    const m = abrirModal({
+      titulo: 'Recusar pedido de folga',
+      corpo: `<div class="small muted" style="margin-bottom:12px">${fmtData(f.data)} · ${BH_MOD[f.modalidade]} · ${fmtN(f.horas_previstas)} h</div>
+        <div class="campo"><label>Motivo (o colaborador vai ver)</label><textarea class="input" id="dc-mot" placeholder="Ex.: equipe reduzida nessa semana"></textarea></div>`,
+      rodape: '<button class="btn" data-fechar>Voltar</button><button class="btn btn-perigo" id="dc-ok">Recusar</button>',
+    });
+    motivo = await new Promise((ok) => {
+      m.querySelector('#dc-ok').onclick = () => { const v = m.querySelector('#dc-mot').value.trim(); if (!v) return toast('Informe o motivo.', 'erro'); ok(v); };
+      m.querySelector('[data-fechar]').addEventListener('click', () => ok(undefined));
+    });
+    if (motivo === undefined) return;
+  }
+  const { error } = await sb.rpc('bh_decidir_pedido', { p_folga: f.id, p_aprovar: aprovar, p_motivo: motivo });
+  if (error) return toast(erroMsg(error), 'erro');
+  fecharModal(); bhInvalidar(); atualizarBadges();
+  toast(aprovar ? 'Folga aprovada.' : 'Pedido recusado.', 'ok');
+  await depois?.();
+}
+
+const BH_SIT_COLAB = (f, hoje) => {
+  if (f.status === 'pendente') return '<span class="selo s-em_andamento">Aguardando aprovação</span>';
+  if (f.status === 'recusada') return '<span class="selo s-nao_concluido">Recusada</span>';
+  if (f.status === 'cancelada') return '<span class="selo s-na">Cancelada</span>';
+  if (['realizada', 'parcial'].includes(f.status)) return `<span class="selo s-concluido">${BH_STATUS[f.status]}</span>`;
+  return f.data < hoje ? '<span class="selo s-pendente">Aprovada · aguardando confirmação</span>' : '<span class="selo s-concluido">Aprovada</span>';
+};
+
+/* ---------- Minhas horas ---------- */
+Paginas['bh-minhas'] = async (alvo) => {
+  const abrirPedido = location.hash.includes('?pedir');
+  if (abrirPedido) history.replaceState(null, '', '#/bh-minhas');
+  alvo.innerHTML = '<div class="bloco-carregando"><div class="spinner"></div></div>';
+  const id = App.bh?.colaborador_id;
+  const D = await bhCarregar(true);
+  const p = D.todas.find((x) => x.id === id);
+  if (!p) { alvo.innerHTML = `<div class="card">${vazio('Seu login ainda não está ligado ao seu cadastro do Banco de Horas. Fale com o administrador.', 'relogio')}</div>`; return; }
+  const hoje = hojeSP();
+  const fim = addDias(hoje, 41);
+  const { data: ocup, error } = await sb.rpc('bh_ocupacao', { p_de: hoje, p_ate: fim, p_colaborador: id });
+  if (error) throw error;
+  const occ = new Map((ocup || []).map((o) => [o.data, o]));
+  const fol = D.folgas.filter((f) => f.colaborador_id === id).sort((a, b) => b.data.localeCompare(a.data));
+  const fer = bhFeriadosPessoa(D, p);
+  const futuras = fol.filter((f) => BH_APROVADAS.includes(f.status) && f.data >= hoje);
+  const aguardando = fol.filter((f) => f.status === 'pendente');
+  const ref = p.data_referencia;
+  const porData = new Map(fol.filter((f) => !BH_INATIVA.includes(f.status)).map((f) => [f.data, f]));
+  // calendário das próximas 6 semanas
+  const ini = addDias(hoje, -semanaSeg(hoje));
+  const cel = [];
+  for (let d = ini; d <= addDias(ini, 41); d = addDias(d, 1)) {
+    const o = occ.get(d); const f = porData.get(d); const passado = d < hoje; const util = ehUtil(d) && !fer[d];
+    const nivel = !o || !o.limite ? '' : o.pessoas >= o.limite ? 'cheio' : o.pessoas / o.limite >= 0.66 ? 'quase' : '';
+    let marca = '';
+    if (f) marca = `<span class="mh-f ${f.status === 'pendente' ? 'pd' : ''}">${f.status === 'pendente' ? 'pedido' : 'folga'} ${fmtN(f.horas_previstas)} h</span>`;
+    else if (fer[d]) marca = `<span class="bh-fer" title="${esc(fer[d])}">Feriado</span>`;
+    cel.push(`<button type="button" class="mh-d ${passado ? 'out' : ''} ${util ? '' : 'we'} ${nivel} ${f ? 'tem' : ''}" ${passado || !util || f ? 'disabled' : `data-pedir="${d}"`}>
+      <span class="mh-dia">${Number(d.slice(8, 10))}${d.slice(8, 10) === '01' || d === ini ? `/${BH_MES[Number(d.slice(5, 7)) - 1]}` : ''}</span>${o && util && !passado && !f ? `<span class="mh-o" title="Pessoas da sua equipe de folga neste dia">${o.pessoas}${o.limite ? ` de ${o.limite}` : ''}</span>` : ''}${marca}</button>`);
+  }
+  alvo.innerHTML = `
+    <div class="pagina-cab"><div><h1>Minhas horas</h1><p>${esc(nomeBonito(p.nome))} · ${esc(p.unidade === p.regional ? p.unidade : `${p.unidade} · ${p.regional}`)} · saldo do ponto de ${ref ? fmtData(ref) : '—'} mais o que foi lançado depois</p></div>
+      <button class="btn btn-primario" id="mh-pedir">${ic('mais')} Pedir folga</button></div>
+    <div class="kpis k4">
+      <div class="kpi" style="--kpi-cor:#2F6F9F"><div class="kpi-rot">Saldo atual</div><div class="kpi-val ${clsSaldo(p.saldo_atual)}">${fmtH(p.saldo_atual, 1)}</div><div class="kpi-det">${p.saldo_atual < 0 ? 'horas devendo' : 'horas a folgar'}</div></div>
+      <div class="kpi" style="--kpi-cor:#1A4468"><div class="kpi-rot">Folgas aprovadas</div><div class="kpi-val">${futuras.length}</div><div class="kpi-det">${fmtN(futuras.reduce((s, f) => s + f.horas_previstas, 0))} h daqui pra frente</div></div>
+      <div class="kpi" style="--kpi-cor:#D99A1E"><div class="kpi-rot">Pedidos aguardando</div><div class="kpi-val">${aguardando.length}</div><div class="kpi-det">esperando o gestor</div></div>
+      <div class="kpi" style="--kpi-cor:#5E7489"><div class="kpi-rot">Saldo depois das folgas</div><div class="kpi-val ${clsSaldo(p.saldo_projetado)}">${fmtH(p.saldo_projetado, 1)}</div><div class="kpi-det">contando os pedidos</div></div></div>
+    <div class="card mt"><div class="card-tit">Próximas 6 semanas</div>
+      <div class="card-sub">Toque num dia útil livre para pedir folga. Em cada dia: quantas pessoas da sua equipe já estão de folga (contando os pedidos) e o limite.</div>
+      <div class="bh-lg"><span><i style="background:#E3ECF5;border:1px solid #B9CDE2"></i>Sua folga</span><span><i style="background:repeating-linear-gradient(45deg,#7FB8E8 0 3px,#fff 3px 6px);border:1px solid #7FB8E8"></i>Seu pedido aguardando</span><span><i style="background:#FCF3DF;border:1px solid #F0DDB0"></i>Quase no limite</span><span><i style="background:#FBE7E5;border:1px solid #C8352E"></i>Limite atingido</span></div>
+      <div class="bh-cal">${BH_SEM.map((x) => `<div class="bh-h">${x}</div>`).join('')}${cel.join('')}</div></div>
+    <div class="card mt"><div class="card-tit">Minhas folgas e pedidos</div>
+      ${fol.length ? `<div class="tabela-wrap mt-s"><table class="tabela"><thead><tr><th>Data</th><th>Tipo</th><th class="r">Horas</th><th>Situação</th><th>Detalhe</th><th></th></tr></thead><tbody>
+        ${fol.map((f) => { const podeCancelar = ['pendente', ...BH_APROVADAS].includes(f.status) && f.data >= hoje; return `<tr style="${BH_INATIVA.includes(f.status) ? 'opacity:.6' : ''}">
+          <td class="nowrap"><b>${fmtData(f.data)}</b> <span class="small muted">${BH_SEM[semanaSeg(f.data)]}</span></td><td>${BH_MOD[f.modalidade]}</td><td class="r num">${fmtN(f.horas_previstas)}</td>
+          <td>${BH_SIT_COLAB(f, hoje)}</td><td class="small" style="max-width:260px">${esc(f.status === 'recusada' ? `Motivo: ${f.decisao_motivo || ''}` : f.justificativa || '')}${f.status === 'pendente' && f.pedido_em ? `<div class="muted">Pedido em ${fmtDataHora(f.pedido_em)}</div>` : ''}</td>
+          <td class="r">${podeCancelar ? `<button class="btn btn-peq" data-cancelar="${f.id}">Cancelar</button>` : ''}</td></tr>`; }).join('')}
+      </tbody></table></div>` : `<div class="small muted mt-s">Nenhuma folga ainda. Use “Pedir folga”.</div>`}</div>`;
+  const recarregar = () => Paginas['bh-minhas'](alvo);
+  alvo.querySelector('#mh-pedir').onclick = () => bhModalPedido(p, D, occ, null, recarregar);
+  alvo.querySelectorAll('[data-pedir]').forEach((b) => b.onclick = () => bhModalPedido(p, D, occ, b.dataset.pedir, recarregar));
+  alvo.querySelectorAll('[data-cancelar]').forEach((b) => b.onclick = async () => {
+    const f = fol.find((x) => x.id === Number(b.dataset.cancelar));
+    const m = abrirModal({
+      titulo: f.status === 'pendente' ? 'Desistir do pedido' : 'Cancelar folga',
+      corpo: `<div class="small muted" style="margin-bottom:12px">${fmtData(f.data)} · ${BH_MOD[f.modalidade]} · ${fmtN(f.horas_previstas)} h. ${f.status === 'pendente' ? '' : 'Seu gestor fica sabendo pelo painel.'}</div>
+        <div class="campo"><label>Motivo (opcional)</label><input class="input" id="cf-mot"></div>`,
+      rodape: `<button class="btn" data-fechar>Voltar</button><button class="btn btn-perigo" id="cf-ok">${f.status === 'pendente' ? 'Desistir do pedido' : 'Cancelar folga'}</button>`,
+    });
+    m.querySelector('#cf-ok').onclick = async (ev) => {
+      ev.target.disabled = true;
+      const { error: e } = await sb.rpc('bh_cancelar_minha_folga', { p_folga: f.id, p_motivo: m.querySelector('#cf-mot').value });
+      if (e) { ev.target.disabled = false; return toast(erroMsg(e), 'erro'); }
+      fecharModal(); bhInvalidar(); toast('Cancelado.', 'ok'); recarregar();
+    };
+  });
+  if (abrirPedido) bhModalPedido(p, D, occ, null, recarregar);
+};
+
+function bhModalPedido(p, D, occ, dataIni, depois) {
+  const hoje = hojeSP();
+  let d0 = dataIni || hoje;
+  while (!ehUtil(d0)) d0 = addDias(d0, 1);
+  const m = abrirModal({
+    titulo: 'Pedir folga',
+    corpo: `<div class="small muted" style="margin-bottom:12px">Saldo atual ${fmtH(p.saldo_atual, 1)} · depois das folgas já marcadas ${fmtH(p.saldo_projetado, 1)}. O pedido vai para o seu executivo ou gerente aprovar.</div>
+      <div class="linha-campos"><div class="campo"><label>Data</label><input type="date" class="input" id="pf-data" value="${d0}" min="${hoje}"></div>
+        <div class="campo"><label>Tipo</label><select class="input" id="pf-mod">${Object.entries(BH_MOD).map(([k, r]) => `<option value="${k}">${r}</option>`).join('')}</select></div></div>
+      <div class="linha-campos"><div class="campo"><label>Horas</label><input type="number" step="0.25" min="0.25" class="input" id="pf-horas" value="${bhHorasPadrao(D, p, 'dia')}" readonly></div><div></div></div>
+      <div class="campo"><label>Observação para o gestor (opcional)</label><input class="input" id="pf-obs" maxlength="300"></div>
+      <div id="pf-info" class="mt-s"></div>`,
+    rodape: `<button class="btn" data-fechar>Cancelar</button><button class="btn btn-primario" id="pf-ok">${ic('check')} Enviar pedido</button>`,
+  });
+  const data = m.querySelector('#pf-data'); const mod = m.querySelector('#pf-mod'); const horas = m.querySelector('#pf-horas');
+  const info = m.querySelector('#pf-info'); const ok = m.querySelector('#pf-ok');
+  let consulta = 0;
+  const avaliar = async () => {
+    const d = data.value; const h = Number(horas.value) || 0; const meu = ++consulta;
+    if (!d) { info.innerHTML = ''; return; }
+    let o = occ.get(d);
+    if (!o) { const r = await sb.rpc('bh_ocupacao', { p_de: d, p_ate: d, p_colaborador: p.id }); o = r.data?.[0]; }
+    if (meu !== consulta) return;
+    const avisos = []; let bloqueio = '';
+    if (d < hoje) bloqueio = 'Escolha uma data de hoje em diante.';
+    else if (o?.eu) bloqueio = 'Você já tem folga ou pedido neste dia.';
+    else if (o?.limite && o.pessoas >= o.limite) bloqueio = `Este dia já atingiu o limite de ${o.limite} pessoas de folga na sua equipe. Escolha outra data.`;
+    if (semanaSeg(d) >= 5) avisos.push('A data cai num fim de semana.');
+    const fer = bhFeriadosPessoa(D, p); if (fer[d]) avisos.push(`A data é feriado (${fer[d]}).`);
+    if (p.saldo_projetado - h < -0.005) avisos.push(`Com esta folga, seu saldo fica em ${fmtN(p.saldo_projetado - h)} h (devendo horas).`);
+    info.innerHTML = `${o && !bloqueio ? `<div class="small muted" style="margin-bottom:8px">${o.pessoas} pessoa(s) da sua equipe de folga neste dia${o.limite ? ` · limite ${o.limite}` : ''}.</div>` : ''}
+      ${bloqueio ? `<div class="erro-box" style="margin:0">${esc(bloqueio)}</div>` : ''}
+      ${avisos.length ? `<div class="alerta warn" style="margin:${bloqueio ? '8px' : '0'} 0 0">${ic('alerta')}<div>${avisos.map(esc).join('<br>')}</div></div>` : ''}`;
+    ok.disabled = !!bloqueio;
+  };
+  mod.onchange = () => { horas.value = bhHorasPadrao(D, p, mod.value); horas.readOnly = mod.value !== 'horas'; avaliar(); };
+  data.oninput = avaliar; horas.oninput = avaliar; avaliar();
+  ok.onclick = async () => {
+    const h = Number(horas.value);
+    if (!(h > 0)) return toast('Informe as horas.', 'erro');
+    ok.disabled = true; ok.innerHTML = '<span class="spinner pequeno"></span> Enviando...';
+    const { error } = await sb.rpc('bh_pedir_folga', { p_data: data.value, p_modalidade: mod.value, p_horas: mod.value === 'horas' ? h : null, p_obs: m.querySelector('#pf-obs').value });
+    if (error) { ok.disabled = false; ok.innerHTML = `${ic('check')} Enviar pedido`; return toast(erroMsg(error), 'erro'); }
+    fecharModal(); bhInvalidar(); toast('Pedido enviado. Você vê a resposta aqui e na tela inicial.', 'ok'); await depois();
+  };
+}
+
+/* ---------- Aprovações (executivo, gerente e administrador) ---------- */
+const stApr = { aba: 'pendentes' };
+Paginas['bh-aprovacoes'] = async (alvo) => {
+  if (location.hash.includes('?historico')) { stApr.aba = 'historico'; history.replaceState(null, '', '#/bh-aprovacoes'); }
+  alvo.innerHTML = '<div class="bloco-carregando"><div class="spinner"></div></div>';
+  const D = await bhCarregar(true);
+  const hoje = hojeSP();
+  const meu = App.bh?.colaborador_id;
+  const pessoa = (id) => D.todas.find((x) => x.id === id) || {};
+  const pend = D.folgas.filter((f) => f.status === 'pendente' && f.colaborador_id !== meu).sort((a, b) => a.data.localeCompare(b.data));
+  const desde = new Date(Date.now() - 30 * 864e5).toISOString();
+  const hist = D.folgas.filter((f) => (f.origem === 'pedido' && f.decidido_em && f.decidido_em >= desde) || (f.cancelado_por && f.cancelado_em >= desde))
+    .sort((a, b) => (b.cancelado_em || b.decidido_em).localeCompare(a.cancelado_em || a.decidido_em));
+  const ocupacao = (f) => {
+    const p = pessoa(f.colaborador_id);
+    const n = new Set(D.folgas.filter((x) => x.data === f.data && !BH_INATIVA.includes(x.status) && pessoa(x.colaborador_id).regional === p.regional).map((x) => x.colaborador_id)).size;
+    return { n, lim: D.limites[p.regional] };
+  };
+  alvo.innerHTML = `
+    <div class="pagina-cab"><div><h1>Aprovações</h1><p>Pedidos de folga dos colaboradores. Uma aprovação basta: do executivo do escopo ou do gerente.</p></div></div>
+    <div class="abas"><button data-aba="pendentes" class="${stApr.aba === 'pendentes' ? 'ativo' : ''}">${ic('relogio')} Aguardando${pend.length ? ` <b class="nav-badge">${pend.length}</b>` : ''}</button>
+      <button data-aba="historico" class="${stApr.aba === 'historico' ? 'ativo' : ''}">${ic('historico')} Últimos 30 dias</button></div>
+    <div id="ap-corpo"></div>`;
+  alvo.querySelectorAll('.abas button').forEach((b) => b.onclick = () => { stApr.aba = b.dataset.aba; Paginas['bh-aprovacoes'](alvo); });
+  const corpo = alvo.querySelector('#ap-corpo');
+  const recarregar = () => Paginas['bh-aprovacoes'](alvo);
+  if (stApr.aba === 'pendentes') {
+    corpo.innerHTML = pend.length ? `<div class="tabela-wrap"><table class="tabela"><thead><tr><th>Data da folga</th><th>Colaborador</th><th>Tipo</th><th class="r">Horas</th><th class="r">Saldo hoje</th><th class="r">Saldo depois</th><th>Equipe no dia</th><th>Pedido</th><th></th></tr></thead><tbody>
+      ${pend.map((f) => { const p = pessoa(f.colaborador_id); const o = ocupacao(f); const atrasado = f.data < hoje; return `<tr>
+        <td class="nowrap"><b>${fmtData(f.data)}</b> <span class="small muted">${BH_SEM[semanaSeg(f.data)]}</span>${atrasado ? '<div class="small" style="color:#B3352E">a data já passou</div>' : ''}</td>
+        <td class="clicavel" data-ficha="${p.id}"><b>${esc(nomeBonito(p.nome || ''))}</b><div class="small muted">${esc(p.unidade || '')}</div></td>
+        <td>${BH_MOD[f.modalidade]}</td><td class="r num">${fmtN(f.horas_previstas)}</td>
+        <td class="r num ${clsSaldo(p.saldo_atual)}">${fmtN(p.saldo_atual)}</td><td class="r num ${clsSaldo(p.saldo_projetado)}"><b>${fmtN(p.saldo_projetado)}</b></td>
+        <td class="nowrap">${o.lim ? `<span class="${o.n > o.lim ? 'bh-neg' : ''}">${o.n} de ${o.lim}</span>` : `${o.n} pessoa(s)`}</td>
+        <td class="small" style="max-width:200px">${f.pedido_em ? fmtDataHora(f.pedido_em) : ''}${f.justificativa ? `<div>“${esc(f.justificativa)}”</div>` : ''}</td>
+        <td class="r nowrap"><button class="btn btn-peq btn-primario" data-aprov="${f.id}">${ic('check')} Aprovar</button> <button class="btn btn-peq btn-perigo" data-recus="${f.id}">Recusar</button></td></tr>`; }).join('')}
+      </tbody></table></div>
+      <div class="small muted mt-s">“Saldo depois” já desconta todas as folgas marcadas e os pedidos da pessoa. Pode ficar negativo.</div>`
+      : `<div class="card">${vazio('Nenhum pedido de folga aguardando.', 'check')}</div>`;
+  } else {
+    const situ = (f) => f.cancelado_por ? '<span class="selo s-na">Cancelada pelo colaborador</span>' : f.status === 'recusada' ? '<span class="selo s-nao_concluido">Recusada</span>' : '<span class="selo s-concluido">Aprovada</span>';
+    corpo.innerHTML = hist.length ? `<div class="tabela-wrap"><table class="tabela"><thead><tr><th>Quando</th><th>Colaborador</th><th>Folga</th><th>Situação</th><th>Detalhe</th></tr></thead><tbody>
+      ${hist.map((f) => { const p = pessoa(f.colaborador_id); return `<tr><td class="small nowrap">${fmtDataHora(f.cancelado_em || f.decidido_em)}</td>
+        <td class="clicavel" data-ficha="${p.id}"><b>${esc(nomeBonito(p.nome || ''))}</b><div class="small muted">${esc(p.unidade || '')}</div></td>
+        <td class="nowrap">${fmtData(f.data)} · ${BH_MOD[f.modalidade]} · ${fmtN(f.horas_previstas)} h</td><td>${situ(f)}</td>
+        <td class="small">${esc(f.status === 'recusada' ? f.decisao_motivo || '' : f.cancelado_por ? f.justificativa || '' : '')}</td></tr>`; }).join('')}
+      </tbody></table></div>` : `<div class="card">${vazio('Nada nos últimos 30 dias.', 'historico')}</div>`;
+  }
+  const achar = (id) => D.folgas.find((f) => f.id === Number(id));
+  corpo.querySelectorAll('[data-aprov]').forEach((b) => b.onclick = () => bhDecidir(achar(b.dataset.aprov), true, recarregar));
+  corpo.querySelectorAll('[data-recus]').forEach((b) => b.onclick = () => bhDecidir(achar(b.dataset.recus), false, recarregar));
+  corpo.querySelectorAll('[data-ficha]').forEach((td) => td.onclick = () => bhFicha(Number(td.dataset.ficha), async () => { bhInvalidar(); }));
+};

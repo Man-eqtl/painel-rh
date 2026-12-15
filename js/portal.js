@@ -75,31 +75,37 @@ Paginas.inicio = async (alvo) => {
     <div id="lb-secoes"></div></div>`;
   const secoes = [];
 
-  // Rotina do Líder
-  let rotHoje = null; let rotMes = null; let pedidos = 0; let bhInfo = null;
+  // Acompanhamento de Rotina
+  let rotHoje = null; let rotMes = null; let pedidos = 0; let bhInfo = null; let correcoes = 0; let pedidosFolga = 0;
+  let minhas = null; let novidades = null; let cancelamentos = 0; let ctrlMes = null;
   if (temRotina()) {
     const cs = [];
     const eu = App.eu;
-    if (eu.segue_rotina || ehGestor()) cs.push({ href: '#/rotina', icone: 'rotina', titulo: eu.segue_rotina ? 'Minha rotina' : 'Rotina dos líderes', desc: 'Registro das atividades do dia, com evidências', id: 'rot-hoje' });
-    cs.push({ href: '#/dashboard', icone: 'dash', titulo: 'Dashboard', desc: 'Aderência por líder, dia e atividade', id: 'rot-mes' });
-    cs.push({ href: '#/registros', icone: 'registros', titulo: 'Registros', desc: 'Histórico do que foi previsto e registrado' });
-    cs.push({ href: '#/relatorios', icone: 'relatorio', titulo: 'Relatórios', desc: 'Por líder, atividade e mês a mês, com exportação' });
+    if (eu.segue_rotina || veOutros()) cs.push({ href: '#/rotina', icone: 'rotina', titulo: eu.segue_rotina ? 'Minha rotina' : 'Rotina da equipe', desc: 'Registro das atividades do dia, com evidências', id: 'rot-hoje' });
+    cs.push({ href: '#/dashboard', icone: 'dash', titulo: 'Dashboard', desc: veOutros() ? 'Aderência por pessoa, dia e atividade' : 'Sua aderência por dia e atividade', id: 'rot-mes' });
+    cs.push({ href: '#/relatorios', icone: 'relatorio', titulo: 'Relatórios', desc: 'Geral, mês a mês, metas e o detalhado linha por linha' });
     cs.push({ href: '#/evidencias', icone: 'evid', titulo: 'Evidências', desc: 'Fotos e arquivos anexados (guardados por 45 dias)' });
-    if (ehGestor()) {
-      cs.push({ href: '#/auditoria', icone: 'auditoria', titulo: 'Auditoria', desc: 'Confere as evidências e rejeita o que não estiver ok' });
-      cs.push({ href: '#/ausencias', icone: 'ausencia', titulo: 'Ausências', desc: 'Folga, férias e atestado dos líderes' });
+    if (veOutros()) {
+      cs.push({ href: '#/auditoria', icone: 'auditoria', titulo: 'Auditoria', desc: 'Confere as evidências, rejeita o que não estiver ok e decide as correções', id: 'rot-aud' });
+      cs.push({ href: '#/ausencias', icone: 'ausencia', titulo: 'Ausências', desc: ehGestor() ? 'Folga, férias e atestado da equipe' : 'Folga, férias e atestado dos controllers da base' });
     }
-    if (ehAdmin()) cs.push({ href: '#/admin', icone: 'admin', titulo: 'Configurar a Rotina', desc: 'Atividades, metas por líder e espaço das fotos' });
-    secoes.push({ chave: 'rot', cor: COR_ROT, icone: 'rotina', titulo: 'Rotina do Líder', sub: 'Disciplina operacional e aderência à rotina', cs });
+    if (ehAdmin()) cs.push({ href: '#/admin', icone: 'admin', titulo: 'Configurar a Rotina', desc: 'Atividades e metas de líderes e controllers' });
+    secoes.push({ chave: 'rot', cor: COR_ROT, icone: 'rotina', titulo: NOME_ROTINA, sub: 'Disciplina operacional e aderência à rotina', cs });
   }
   // Banco de Horas
   if (temBH()) {
-    const cs = [
-      { href: '#/bh', icone: 'relogio', titulo: 'Painel do Banco de Horas', desc: 'Saldos, folgas por dia, escala e pontos de atenção', id: 'bh-painel' },
-      { href: '#/bh?confirmar', icone: 'check', titulo: 'Folgas a confirmar', desc: 'Folgas com data passada: realizada, parcial ou não aconteceu', id: 'bh-confirmar' },
-    ];
+    const cs = [];
+    if (bhTemCadastro()) {
+      cs.push({ href: '#/bh-minhas', icone: 'relogio', titulo: 'Minhas horas', desc: 'Seu saldo, suas folgas e os pedidos', id: 'bh-minhas' });
+      cs.push({ href: '#/bh-minhas?pedir', icone: 'mais', titulo: 'Pedir folga', desc: 'Escolha o dia e mande para aprovação', id: 'bh-pedir' });
+    }
+    if (!bhColaborador()) {
+      cs.push({ href: '#/bh', icone: 'dash', titulo: 'Painel do Banco de Horas', desc: 'Saldos, folgas por dia, escala e pontos de atenção', id: 'bh-painel' });
+      cs.push({ href: '#/bh?confirmar', icone: 'check', titulo: 'Folgas a confirmar', desc: 'Folgas com data passada: realizada, parcial ou não aconteceu', id: 'bh-confirmar' });
+    }
+    if (bhDecide()) cs.push({ href: '#/bh-aprovacoes', icone: 'check', titulo: 'Aprovações', desc: 'Pedidos de folga dos colaboradores', id: 'bh-aprov' });
     if (App.bh.perfil === 'administrador') cs.push({ href: '#/bh-importar', icone: 'baixar', titulo: 'Importar ponto semanal', desc: 'Planilha do ponto (banco 1012): atualiza os saldos', id: 'bh-importar' });
-    secoes.push({ chave: 'bh', cor: COR_BH, icone: 'relogio', titulo: 'Banco de Horas', sub: 'Saldos, folgas e importação do ponto', cs });
+    secoes.push({ chave: 'bh', cor: COR_BH, icone: 'relogio', titulo: 'Banco de Horas', sub: bhColaborador() ? 'Suas horas e pedidos de folga' : 'Saldos, folgas, aprovações e importação do ponto', cs });
   }
   // Administração do portal
   if (ehPortalAdmin()) {
@@ -118,8 +124,13 @@ Paginas.inicio = async (alvo) => {
     const pend = [];
     if (pedidos) pend.push(`<a class="lb-p quente" href="#/pessoas?pedidos"><b>${pedidos}</b><div><div class="t">Pedidos de acesso</div><div class="d">Administração · aguardando você</div></div></a>`);
     if (rotHoje && App.eu?.segue_rotina) pend.push(`<a class="lb-p ${rotHoje.feitas < rotHoje.total ? 'quente' : ''}" href="#/rotina"><b>${rotHoje.feitas}/${rotHoje.total}</b><div><div class="t">Sua rotina de hoje</div><div class="d">${rotHoje.feitas < rotHoje.total ? 'Fecha às 23:59' : 'Tudo registrado'}</div></div></a>`);
-    if (rotMes && rotMes.aderencia != null && ehGestor()) pend.push(`<a class="lb-p" href="#/dashboard"><b style="color:${COR_FAIXA[faixa(rotMes.aderencia)]}">${pct(rotMes.aderencia)}</b><div><div class="t">Aderência dos líderes</div><div class="d">Rotina do Líder · ${MESES[Number(h.slice(5, 7)) - 1].toLowerCase()}</div></div></a>`);
-    if (bhInfo?.pendentes) pend.push(`<a class="lb-p quente" href="#/bh?confirmar"><b>${bhInfo.pendentes}</b><div><div class="t">Folgas a confirmar</div><div class="d">Banco de Horas · data já passou</div></div></a>`);
+    if (correcoes) pend.push(`<a class="lb-p quente" href="#/auditoria?correcoes"><b>${correcoes}</b><div><div class="t">Correções de apontamento</div><div class="d">Esperando a sua decisão</div></div></a>`);
+    if (rotMes && rotMes.aderencia != null && ehGestor()) pend.push(`<a class="lb-p" href="#/dashboard"><b style="color:${COR_FAIXA[faixa(rotMes.aderencia)]}">${pct(rotMes.aderencia)}</b><div><div class="t">Aderência da equipe</div><div class="d">${NOME_ROTINA} · ${MESES[Number(h.slice(5, 7)) - 1].toLowerCase()}</div></div></a>`);
+    if (ctrlMes && ctrlMes.aderencia != null) pend.push(`<a class="lb-p" href="#/dashboard"><b style="color:${COR_FAIXA[faixa(ctrlMes.aderencia)]}">${pct(ctrlMes.aderencia)}</b><div><div class="t">${meusControllers().length > 1 ? 'Seus controllers' : 'Seu controller'}</div><div class="d">Aderência em ${MESES[Number(h.slice(5, 7)) - 1].toLowerCase()}</div></div></a>`);
+    if (pedidosFolga) pend.push(`<a class="lb-p quente" href="#/bh-aprovacoes"><b>${pedidosFolga}</b><div><div class="t">Pedidos de folga</div><div class="d">Banco de Horas · aguardando aprovação</div></div></a>`);
+    if (cancelamentos) pend.push(`<a class="lb-p" href="#/bh-aprovacoes?historico"><b>${cancelamentos}</b><div><div class="t">Folgas canceladas</div><div class="d">Pelos colaboradores · últimos 7 dias</div></div></a>`);
+    if (bhInfo?.pendentes && !bhColaborador()) pend.push(`<a class="lb-p quente" href="#/bh?confirmar"><b>${bhInfo.pendentes}</b><div><div class="t">Folgas a confirmar</div><div class="d">Banco de Horas · data já passou</div></div></a>`);
+    if (novidades?.total) pend.push(`<a class="lb-p ${novidades.recusadas ? 'quente' : ''}" href="#/bh-minhas"><b>${novidades.total}</b><div><div class="t">Seus pedidos de folga</div><div class="d">${[novidades.aprovadas && `${novidades.aprovadas} aprovado(s)`, novidades.recusadas && `${novidades.recusadas} recusado(s)`].filter(Boolean).join(' · ')} nos últimos 7 dias</div></div></a>`);
     alvo.querySelector('#lb-pend').innerHTML = pend.join('');
     alvo.querySelector('#lb-pend').classList.toggle('oculto', !pend.length);
   };
@@ -134,7 +145,14 @@ Paginas.inicio = async (alvo) => {
       rotHoje = { total: meus.length, feitas: meus.filter((r) => r.registro_id).length };
       if (meus.length) stat('rot', 'rot-hoje', `Hoje: ${rotHoje.feitas} de ${rotHoje.total}`);
     }));
-    if (ehGestor()) tarefas.push(previsto(inicioMes(h), h).then((rows) => {
+    if (veOutros()) tarefas.push(contarCorrecoes().then((n) => { correcoes = n; if (n) stat('rot', 'rot-aud', `${n} correção(ões) para decidir`, 'quente'); }));
+    if (!ehGestor() && meusControllers().length) tarefas.push(previsto(inicioMes(h), h).then((rows) => {
+      const R = resumo(rows.filter((r) => r.perfil === 'controller'));
+      if (R.base) ctrlMes = R;
+      const eu = resumo(rows.filter((r) => r.usuario_id === App.eu.id));
+      if (eu.aderencia != null) stat('rot', 'rot-mes', `${pct(eu.aderencia)} no mês`, `f-${faixa(eu.aderencia)}`);
+    }));
+    else if (ehGestor()) tarefas.push(previsto(inicioMes(h), h).then((rows) => {
       rotMes = resumo(rows);
       if (!App.eu.segue_rotina) { const hj = rows.filter((r) => r.data === h); if (hj.length) stat('rot', 'rot-hoje', `Hoje: ${hj.filter((r) => r.registro_id).length} de ${hj.length}`); }
       if (rotMes.aderencia != null) stat('rot', 'rot-mes', `${pct(rotMes.aderencia)} no mês`, `f-${faixa(rotMes.aderencia)}`);
@@ -148,7 +166,26 @@ Paginas.inicio = async (alvo) => {
     pedidos = count || 0;
     if (pedidos) stat('adm', 'adm-pedidos', `${pedidos} aguardando`, 'quente');
   }));
-  if (temBH()) tarefas.push(sb.from('v_colaborador').select('saldo_elevado,folgas_pendentes').eq('ativo', true).then(({ data }) => {
+  if (bhDecide()) {
+    tarefas.push(contarPedidosFolga().then((n) => { pedidosFolga = n; stat('bh', 'bh-aprov', n ? `${n} aguardando` : 'Nada pendente', n ? 'quente' : ''); }));
+    const semana = new Date(Date.now() - 7 * 864e5).toISOString();
+    tarefas.push(sb.from('folga').select('id', { count: 'exact', head: true }).not('cancelado_por', 'is', null).gte('cancelado_em', semana).then(({ count }) => { cancelamentos = count || 0; }));
+  }
+  if (bhTemCadastro()) {
+    tarefas.push(sb.from('v_colaborador').select('saldo_atual,saldo_projetado').eq('id', App.bh.colaborador_id).maybeSingle().then(({ data }) => {
+      if (data) stat('bh', 'bh-minhas', `Saldo: ${String(Number(data.saldo_atual).toFixed(1)).replace('.', ',')} h`, Number(data.saldo_atual) < 0 ? 'f-bad' : '');
+    }));
+    const semana = new Date(Date.now() - 7 * 864e5).toISOString();
+    tarefas.push(sb.from('folga').select('status,decidido_em').eq('colaborador_id', App.bh.colaborador_id).eq('origem', 'pedido').gte('decidido_em', semana).then(({ data }) => {
+      const l = data || [];
+      novidades = { aprovadas: l.filter((f) => f.status !== 'recusada').length, recusadas: l.filter((f) => f.status === 'recusada').length };
+      novidades.total = novidades.aprovadas + novidades.recusadas;
+    }));
+    tarefas.push(sb.from('folga').select('id', { count: 'exact', head: true }).eq('colaborador_id', App.bh.colaborador_id).eq('status', 'pendente').then(({ count }) => {
+      if (count) stat('bh', 'bh-pedir', `${count} aguardando aprovação`);
+    }));
+  }
+  if (temBH() && !bhColaborador()) tarefas.push(sb.from('v_colaborador').select('saldo_elevado,folgas_pendentes').eq('ativo', true).then(({ data }) => {
     if (!data) return;
     bhInfo = { pessoas: data.length, elevado: data.filter((x) => x.saldo_elevado).length, pendentes: data.reduce((s, x) => s + (x.folgas_pendentes || 0), 0) };
     stat('bh', 'bh-painel', `${bhInfo.pessoas} pessoas · ${bhInfo.elevado} com saldo elevado`);
@@ -164,10 +201,21 @@ Paginas.inicio = async (alvo) => {
 
 /* ---------- Pessoas e acessos ---------- */
 const stPes = { aba: 'pessoas', busca: '', filtro: '' };
-const PERFIS_BH = [['', 'Sem acesso'], ['consulta', 'Consulta'], ['executivo', 'Executivo'], ['gerente', 'Gerente'], ['administrador', 'Administrador']];
-const PERFIS_ROT = [['', 'Sem acesso'], ['lider', 'Líder'], ['executivo', 'Executivo'], ['gerente', 'Gerente'], ['admin', 'Administrador']];
+const PERFIS_BH = [['', 'Sem acesso'], ['colaborador', 'Colaborador (só as próprias horas)'], ['consulta', 'Consulta'], ['executivo', 'Executivo'], ['gerente', 'Gerente'], ['administrador', 'Administrador']];
+const PERFIS_ROT = [['', 'Sem acesso'], ['lider', 'Líder'], ['controller', 'Controller'], ['executivo', 'Executivo'], ['gerente', 'Gerente'], ['admin', 'Administrador']];
 const BASE_REGIONAL = { Floriano: 'Floriano', 'Bom Jesus': 'Floriano', 'São Raimundo Nonato': 'Floriano', Picos: 'Picos', Oeiras: 'Picos', 'AT Sul': 'AT Sul' };
-const FUNCAO_PERFIL = { 'Líder': 'lider', Executivo: 'executivo', Gerente: 'gerente' };
+const FUNCAO_PERFIL = { 'Líder': 'lider', Controller: 'controller', Executivo: 'executivo', Gerente: 'gerente' };
+// perfil sugerido no BH para quem pediu acesso
+const bhSugerido = (funcao, matricula) => ({ Colaborador: 'colaborador', Executivo: 'executivo', Gerente: 'gerente' }[funcao] || (matricula ? 'colaborador' : 'consulta'));
+const normNome = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+const normMatr = (t) => String(t || '').replace(/\D/g, '').replace(/^0+/, '');
+let COLABS = null; // cadastros do BH (para ligar o login)
+async function carregarColaboradores() {
+  if (COLABS) return COLABS;
+  const { data, error } = await sb.rpc('portal_listar_colaboradores');
+  COLABS = error ? [] : data;
+  return COLABS;
+}
 
 async function carregarUnidades() {
   const { data, error } = await sb.from('unidade').select('id,nome,tipo,pai_id,ativa').order('id');
@@ -184,7 +232,7 @@ Paginas.pessoas = async (alvo) => {
   if (/pedidos/.test(location.hash)) stPes.aba = 'pedidos';
   const { count: pend } = await sb.from('rotina_solicitacoes').select('id', { count: 'exact', head: true }).eq('status', 'pendente');
   alvo.innerHTML = `
-    <div class="pagina-cab"><div><h1>Pessoas e acessos</h1><p>Um cadastro só: o que cada pessoa pode ver no Banco de Horas e na Rotina do Líder</p></div>
+    <div class="pagina-cab"><div><h1>Pessoas e acessos</h1><p>Um cadastro só: o que cada pessoa pode ver no Banco de Horas e no ${NOME_ROTINA}</p></div>
       <button class="btn btn-primario" id="ps-novo">${ic('mais')} Nova pessoa</button></div>
     <div class="abas"><button data-aba="pessoas" class="${stPes.aba === 'pessoas' ? 'ativo' : ''}">${ic('usuarios')} Pessoas</button>
       <button data-aba="pedidos" class="${stPes.aba === 'pedidos' ? 'ativo' : ''}">${ic('chave')} Pedidos de acesso${pend ? ` <b class="nav-badge">${pend}</b>` : ''}</button></div>
@@ -192,8 +240,8 @@ Paginas.pessoas = async (alvo) => {
   alvo.querySelectorAll('.abas button').forEach((b) => b.onclick = () => { stPes.aba = b.dataset.aba; history.replaceState(null, '', '#/pessoas'); Paginas.pessoas(alvo); });
   const corpo = alvo.querySelector('#ps-corpo');
   carregando(corpo);
-  const unidades = await carregarUnidades();
-  const recarregar = () => { atualizarBadgePedidos(); return Paginas.pessoas(alvo); };
+  const [unidades] = await Promise.all([carregarUnidades(), carregarColaboradores()]);
+  const recarregar = () => { atualizarBadgePedidos(); COLABS = null; return carregarColaboradores().then(() => Paginas.pessoas(alvo)); };
   alvo.querySelector('#ps-novo').onclick = () => modalPessoa(null, unidades, recarregar);
   if (stPes.aba === 'pedidos') return pesPedidos(corpo, unidades, recarregar);
   return pesLista(corpo, unidades, recarregar);
@@ -202,7 +250,7 @@ Paginas.pessoas = async (alvo) => {
 async function pesLista(corpo, unidades, recarregar) {
   const { data, error } = await sb.rpc('portal_listar_pessoas');
   if (error) throw error;
-  const rotBH = (p) => p.bh_perfil && p.bh_ativo ? `${PERFIL_BH_ROT[p.bh_perfil]}${p.bh_unidade ? ' · ' + p.bh_unidade : p.bh_perfil === 'administrador' || p.bh_perfil === 'gerente' ? ' · tudo' : ''}` : '';
+  const rotBH = (p) => p.bh_perfil && p.bh_ativo ? `${PERFIL_BH_ROT[p.bh_perfil]}${p.bh_perfil === 'colaborador' ? '' : p.bh_unidade ? ' · ' + p.bh_unidade : p.bh_perfil === 'administrador' || p.bh_perfil === 'gerente' ? ' · tudo' : ''}` : '';
   const rotRot = (p) => p.rot_perfil && p.rot_ativo ? `${PERFIL_ROT[p.rot_perfil]}${p.rot_base ? ' · ' + p.rot_base : p.rot_regional ? ' · Regional ' + p.rot_regional : ''}` : '';
   const situacao = (p) => !p.tem_login ? '<span class="selo s-pendente">Sem login</span>'
     : p.bloqueado ? '<span class="selo s-nao_concluido">Bloqueado</span>'
@@ -212,10 +260,10 @@ async function pesLista(corpo, unidades, recarregar) {
     const b = stPes.busca.trim().toLowerCase();
     const lista = data.filter((p) => (!b || `${p.nome} ${p.email}`.toLowerCase().includes(b))
       && (!stPes.filtro || (stPes.filtro === 'bh' && rotBH(p)) || (stPes.filtro === 'rot' && rotRot(p)) || (stPes.filtro === 'sem' && !rotBH(p) && !rotRot(p)) || (stPes.filtro === 'nunca' && p.tem_login && !p.ultimo_acesso)));
-    corpo.querySelector('#ps-tab').innerHTML = lista.length ? `<div class="tabela-wrap"><table class="tabela"><thead><tr><th>Nome</th><th>Banco de Horas</th><th>Rotina do Líder</th><th>Último acesso</th><th></th></tr></thead><tbody>
+    corpo.querySelector('#ps-tab').innerHTML = lista.length ? `<div class="tabela-wrap"><table class="tabela"><thead><tr><th>Nome</th><th>Banco de Horas</th><th>Rotina</th><th>Último acesso</th><th></th></tr></thead><tbody>
       ${lista.map((p) => `<tr class="clicavel" data-email="${esc(p.email)}">
         <td><div style="display:flex;gap:10px;align-items:center"><div class="avatar" style="width:30px;height:30px;font-size:11px;background:${rotBH(p) || rotRot(p) ? '#2B3F55' : '#B8C3CF'}">${esc(iniciais(p.nome))}</div><div><b>${esc(p.nome)}</b><div class="small muted">${esc(p.email)}</div></div></div></td>
-        <td>${rotBH(p) ? `<span class="chip" style="background:#E6EFF6;color:#24577D">${esc(rotBH(p))}</span>` : '<span class="small muted">—</span>'}</td>
+        <td>${rotBH(p) ? `<span class="chip" style="background:#E6EFF6;color:#24577D">${esc(rotBH(p))}</span>` : '<span class="small muted">—</span>'}${p.matricula ? `<div class="small muted">matrícula ${esc(p.matricula)}</div>` : ''}</td>
         <td>${rotRot(p) ? `<span class="chip ouro">${esc(rotRot(p))}</span>${p.rot_segue === false ? ' <span class="small muted">sem rotina</span>' : ''}` : '<span class="small muted">—</span>'}</td>
         <td class="nowrap">${situacao(p)}</td>
         <td class="r"><button class="icone-btn" title="Editar">${ic('editar')}</button></td></tr>`).join('')}</tbody></table></div>`
@@ -241,34 +289,44 @@ function modalPessoa(p, unidades, recarregar, pedido = null) {
   const sist = pedido?.sistemas || [];
   const v = {
     nome: p?.nome || pedido?.nome || '', email: p?.email || pedido?.email || '',
-    bh: p?.bh_ativo ? p.bh_perfil : (pedido && sist.includes('bh') ? (FUNCAO_PERFIL[pedido.funcao] === 'lider' ? 'consulta' : FUNCAO_PERFIL[pedido.funcao] || 'consulta') : ''),
+    bh: p?.bh_ativo ? p.bh_perfil : (pedido && sist.includes('bh') ? bhSugerido(pedido.funcao, pedido.matricula) : ''),
     bhUnid: p?.bh_unidade_id || (pedido && sist.includes('bh') ? unidades.find((u) => u.nome === pedido.base)?.id : '') || '',
     rot: p?.rot_ativo ? p.rot_perfil : (pedido && sist.includes('rotina') ? FUNCAO_PERFIL[pedido.funcao] || 'lider' : ''),
     reg: p?.rot_regional || (pedido ? BASE_REGIONAL[pedido.base] || '' : ''),
     base: p?.rot_base || (pedido && BASE_REGIONAL[pedido.base] ? pedido.base : ''),
     segue: p ? p.rot_segue !== false : true,
     inicio: p?.rot_inicio || h,
+    colab: p?.colaborador_id || '',
   };
+  // ligação com o cadastro do BH: a que já existe, a matrícula do pedido ou o mesmo nome
+  const colabs = COLABS || [];
+  if (!v.colab && pedido?.matricula) v.colab = colabs.find((c) => normMatr(c.matricula) === normMatr(pedido.matricula))?.id || '';
+  const sugerido = !v.colab && v.nome ? colabs.find((c) => normNome(c.nome) === normNome(v.nome)) : null;
+  if (sugerido) v.colab = sugerido.id;
   const opcoes = (lista, sel) => lista.map(([k, r]) => `<option value="${k}" ${String(sel) === String(k) ? 'selected' : ''}>${r}</option>`).join('');
   const m = abrirModal({
     titulo: pedido ? 'Aprovar pedido de acesso' : nova ? 'Nova pessoa' : 'Editar acessos',
     largo: true,
-    corpo: `${pedido ? `<div class="alerta info" style="margin:0 0 12px">${ic('info')}<div>Pediu: <b>${sist.map((s) => s === 'bh' ? 'Banco de Horas' : 'Rotina do Líder').join(' e ')}</b> · ${esc(pedido.base || '')} · ${esc(pedido.funcao || '')}${pedido.observacao ? ` · “${esc(pedido.observacao)}”` : ''}</div></div>` : ''}
+    corpo: `${pedido ? `<div class="alerta info" style="margin:0 0 12px">${ic('info')}<div>Pediu: <b>${sist.map((s) => s === 'bh' ? 'Banco de Horas' : NOME_ROTINA).join(' e ')}</b> · ${esc(pedido.base || '')} · ${esc(pedido.funcao || '')}${pedido.matricula ? ` · matrícula ${esc(pedido.matricula)}` : ''}${pedido.observacao ? ` · “${esc(pedido.observacao)}”` : ''}</div></div>` : ''}
       <div class="linha-campos"><div class="campo"><label>Nome</label><input class="input" id="pp-nome" value="${esc(v.nome)}"></div>
         <div class="campo"><label>E-mail corporativo</label><input class="input" id="pp-email" type="email" value="${esc(v.email)}" ${nova && !pedido ? '' : 'readonly style="background:#F7F9FB"'} placeholder="nome@${esc(CONFIG.DOMINIO_EMAIL)}"></div></div>
       <div class="grade g2 mt">
         <div class="card" style="box-shadow:none;border-top:3px solid #2F6F9F"><div class="card-tit">Banco de Horas</div><div class="card-sub">O que a pessoa enxerga e pode fazer no BH</div>
           <div class="campo"><label>Perfil</label><select class="input" id="pp-bh">${opcoes(PERFIS_BH, v.bh)}</select></div>
           <div class="campo" id="pp-bh-esc"><label>Enxerga</label><select class="input" id="pp-bh-unid"><option value="">Toda a gerência</option>${unidades.filter((u) => u.tipo !== 'gerencia').map((u) => `<option value="${u.id}" ${String(v.bhUnid) === String(u.id) ? 'selected' : ''}>${esc(u.rotulo)}</option>`).join('')}</select></div>
-          <div class="small muted mt-s">Consulta só olha · Executivo programa folgas do escopo · Gerente vê tudo · Administrador mexe em tudo.</div></div>
-        <div class="card" style="box-shadow:none;border-top:3px solid #C8962E;margin-top:0"><div class="card-tit">Rotina do Líder</div><div class="card-sub">Rotina diária, auditoria e relatórios</div>
+          <div class="small muted mt-s">Colaborador vê as próprias horas e pede folga · Consulta só olha · Executivo programa e aprova folgas do escopo · Gerente vê tudo e aprova · Administrador mexe em tudo.</div></div>
+        <div class="card" style="box-shadow:none;border-top:3px solid #C8962E;margin-top:0"><div class="card-tit">${NOME_ROTINA}</div><div class="card-sub">Rotina diária, auditoria e relatórios</div>
           <div class="campo"><label>Perfil</label><select class="input" id="pp-rot">${opcoes(PERFIS_ROT, v.rot)}</select></div>
           <div class="linha-campos" id="pp-rot-loc"><div class="campo"><label>Regional</label><select class="input" id="pp-reg"><option value="">—</option>${REGIONAIS.map((r) => `<option ${v.reg === r ? 'selected' : ''}>${r}</option>`).join('')}</select></div>
             <div class="campo"><label>Base</label><select class="input" id="pp-base"></select></div></div>
           <div class="linha-campos" id="pp-rot-mais"><div class="campo"><label>Início da rotina</label><input class="input" id="pp-inicio" type="date" value="${v.inicio}"></div>
             <div class="campo"><label>&nbsp;</label><label class="check"><input type="checkbox" id="pp-segue" ${v.segue ? 'checked' : ''}> Tem rotina diária</label></div></div>
-          <div class="small muted mt-s">Líder vê só os dados dele · Executivo vê a regional · Gerente e Administrador veem tudo.</div></div>
+          <div class="small muted mt-s">Controller vê só os dados dele · Líder vê os dele e os dos controllers da base · Executivo vê a regional · Gerente e Administrador veem tudo.</div></div>
       </div>
+      <div class="card mt" style="box-shadow:none;border-top:3px solid #5E7489"><div class="card-tit">Cadastro no Banco de Horas</div>
+        <div class="card-sub">Liga o login às horas da pessoa: ela vê o próprio saldo e pede folga, e a folga aprovada vira ausência na Rotina.${sugerido ? ' <b>Sugerido pelo nome: confira.</b>' : ''}</div>
+        <div class="linha-campos"><div class="campo"><label>Buscar</label><input class="input" id="pp-colab-busca" placeholder="Nome ou matrícula"></div>
+          <div class="campo"><label>Pessoa no BH</label><select class="input" id="pp-colab"></select></div></div></div>
       <div class="small muted mt">Sem acesso nos dois sistemas, o login fica bloqueado (o histórico é mantido).</div>`,
     rodape: `${p?.tem_login ? `<button class="btn" id="pp-senha" style="margin-right:auto" title="Para quem esqueceu a senha">${ic('chave')} Gerar senha provisória</button>` : ''}
       <button class="btn" data-fechar>Cancelar</button><button class="btn btn-primario" id="pp-ok">${ic('check')} ${pedido ? 'Aprovar e liberar' : 'Salvar'}</button>`,
@@ -277,9 +335,17 @@ function modalPessoa(p, unidades, recarregar, pedido = null) {
   const preencheBases = () => { base.innerHTML = `<option value="">—</option>${(BASES[reg.value] || []).map((x) => `<option ${v.base === x ? 'selected' : ''}>${x}</option>`).join('')}`; };
   reg.onchange = () => { v.base = ''; preencheBases(); };
   preencheBases();
+  const selColab = m.querySelector('#pp-colab');
+  const listaColabs = () => {
+    const b = normNome(m.querySelector('#pp-colab-busca').value);
+    const atual = selColab.value || String(v.colab || '');
+    const l = colabs.filter((c) => !b || normNome(c.nome).includes(b) || normMatr(c.matricula).includes(normMatr(b) || '#') || String(c.id) === atual);
+    selColab.innerHTML = `<option value="">Nenhum</option>${l.slice(0, 300).map((c) => `<option value="${c.id}" ${String(c.id) === atual ? 'selected' : ''}>${esc(c.matricula)} · ${esc(c.nome)} · ${esc(c.base)}${c.ativo ? '' : ' (inativo)'}</option>`).join('')}`;
+  };
+  m.querySelector('#pp-colab-busca').oninput = listaColabs; listaColabs();
   const ajusta = () => {
     const bh = m.querySelector('#pp-bh').value; const rot = m.querySelector('#pp-rot').value;
-    m.querySelector('#pp-bh-esc').classList.toggle('oculto', !bh || bh === 'administrador' || bh === 'gerente');
+    m.querySelector('#pp-bh-esc').classList.toggle('oculto', !bh || bh === 'administrador' || bh === 'gerente' || bh === 'colaborador');
     m.querySelector('#pp-rot-loc').classList.toggle('oculto', !rot || rot === 'gerente' || rot === 'admin');
     m.querySelector('#pp-rot-mais').classList.toggle('oculto', !rot);
   };
@@ -297,7 +363,8 @@ function modalPessoa(p, unidades, recarregar, pedido = null) {
     const pessoa = {
       nome: m.querySelector('#pp-nome').value.trim(),
       email: m.querySelector('#pp-email').value.trim().toLowerCase(),
-      bh: bh ? { perfil: bh, unidade_id: (bh === 'administrador' || bh === 'gerente') ? null : Number(m.querySelector('#pp-bh-unid').value) || null } : null,
+      colaborador_id: Number(selColab.value) || null,
+      bh: bh ? { perfil: bh, unidade_id: (bh === 'administrador' || bh === 'gerente' || bh === 'colaborador') ? null : Number(m.querySelector('#pp-bh-unid').value) || null } : null,
       rotina: rot ? {
         perfil: rot, regional: (rot === 'gerente' || rot === 'admin') ? null : reg.value || null, base: (rot === 'gerente' || rot === 'admin') ? null : base.value || null,
         segue_rotina: m.querySelector('#pp-segue').checked, inicio_rotina: m.querySelector('#pp-inicio').value || h,
@@ -305,7 +372,8 @@ function modalPessoa(p, unidades, recarregar, pedido = null) {
     };
     if (!pessoa.nome || !pessoa.email) return toast('Preencha nome e e-mail.', 'erro');
     if (pessoa.bh && ['executivo', 'consulta'].includes(bh) && !pessoa.bh.unidade_id) return toast('No Banco de Horas, executivo e consulta precisam de uma regional, base ou equipe.', 'erro');
-    if (rot === 'lider' && (!pessoa.rotina.regional || !pessoa.rotina.base)) return toast('Na Rotina, líder precisa de regional e base.', 'erro');
+    if (bh === 'colaborador' && !pessoa.colaborador_id) return toast('Para o perfil Colaborador, escolha o cadastro da pessoa no Banco de Horas.', 'erro');
+    if (['lider', 'controller'].includes(rot) && (!pessoa.rotina.regional || !pessoa.rotina.base)) return toast('Na Rotina, líder e controller precisam de regional e base.', 'erro');
     if (rot === 'executivo' && !pessoa.rotina.regional) return toast('Na Rotina, executivo precisa de regional.', 'erro');
     if (!pessoa.bh && !pessoa.rotina && nova) return toast('Escolha o acesso a pelo menos um sistema.', 'erro');
     if (!pessoa.email.endsWith('@' + CONFIG.DOMINIO_EMAIL) && !(await confirmar(`O e-mail não termina com @${esc(CONFIG.DOMINIO_EMAIL)}. Salvar mesmo assim?`))) return;
@@ -333,7 +401,7 @@ async function pesPedidos(corpo, unidades, recarregar) {
     <div class="alerta info" style="margin:0 0 14px">${ic('info')}<div>As pessoas pedem acesso em <b>“Solicitar acesso”</b>, na tela de login. Ao aprovar, você confere os acessos e o sistema cria o login com uma senha provisória (quem já tinha login continua com a mesma senha).</div></div>
     <div class="card"><div class="card-tit">Aguardando aprovação (${pend.length})</div>
       ${pend.length ? `<div class="tabela-wrap mt-s"><table class="tabela"><thead><tr><th>Pedido em</th><th>Nome</th><th>Base · função</th><th>Quer acessar</th><th>Observação</th><th></th></tr></thead><tbody>
-        ${pend.map((p) => `<tr><td class="small nowrap">${fmtDataHora(p.criado_em)}</td><td><b>${esc(p.nome)}</b><div class="small muted">${esc(p.email)}</div></td><td>${esc(p.base || '—')} · ${esc(p.funcao || '—')}</td><td>${sistemas(p)}</td><td class="small">${esc(p.observacao || '')}</td>
+        ${pend.map((p) => `<tr><td class="small nowrap">${fmtDataHora(p.criado_em)}</td><td><b>${esc(p.nome)}</b><div class="small muted">${esc(p.email)}</div></td><td>${esc(p.base || '—')} · ${esc(p.funcao || '—')}${p.matricula ? `<div class="small muted">matrícula ${esc(p.matricula)}</div>` : ''}</td><td>${sistemas(p)}</td><td class="small">${esc(p.observacao || '')}</td>
           <td class="r nowrap"><button class="btn btn-peq btn-primario" data-aprovar="${p.id}">${ic('check')} Aprovar</button> <button class="btn btn-peq btn-perigo" data-recusar="${p.id}">${ic('x')} Recusar</button></td></tr>`).join('')}</tbody></table></div>`
         : vazio('Nenhum pedido aguardando.', 'chave')}</div>
     ${hist.length ? `<div class="card mt"><div class="card-tit">Já decididos</div><div class="tabela-wrap mt-s"><table class="tabela"><thead><tr><th>Pedido em</th><th>Nome</th><th>Quer acessar</th><th>Situação</th><th>Por</th></tr></thead><tbody>
@@ -350,7 +418,7 @@ async function pesPedidos(corpo, unidades, recarregar) {
       // acrescenta o que foi pedido sem tirar o que já tem
       const m = document.querySelector('.modal');
       if ((pedido.sistemas || []).includes('rotina') && !existe.rot_ativo) m.querySelector('#pp-rot').value = FUNCAO_PERFIL[pedido.funcao] || 'lider';
-      if ((pedido.sistemas || []).includes('bh') && !existe.bh_ativo) m.querySelector('#pp-bh').value = 'consulta';
+      if ((pedido.sistemas || []).includes('bh') && !existe.bh_ativo) m.querySelector('#pp-bh').value = bhSugerido(pedido.funcao, pedido.matricula);
       m.querySelector('#pp-rot').dispatchEvent(new Event('change'));
     }
   });
@@ -371,7 +439,7 @@ async function pesPedidos(corpo, unidades, recarregar) {
 
 /* ---------- Feriados (um calendário para os dois sistemas) ---------- */
 Paginas.feriados = async (alvo) => {
-  alvo.innerHTML = `<div class="pagina-cab"><div><h1>Feriados</h1><p>Valem para o Banco de Horas e para a Rotina do Líder. Sem unidade = nacional (todos); com unidade = só ali.</p></div></div><div id="fe-corpo"></div>`;
+  alvo.innerHTML = `<div class="pagina-cab"><div><h1>Feriados</h1><p>Valem para o Banco de Horas e para o Acompanhamento de Rotina. Sem unidade = nacional (todos); com unidade = só ali.</p></div></div><div id="fe-corpo"></div>`;
   const corpo = alvo.querySelector('#fe-corpo');
   carregando(corpo);
   const [unidades, fer] = await Promise.all([carregarUnidades(), sb.from('feriado').select('*').order('data')]);

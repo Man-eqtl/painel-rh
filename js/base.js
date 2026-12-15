@@ -1,5 +1,5 @@
 /* =====================================================================
-   Gestão da Rotina do Líder — base: conexão, login, menu, utilidades
+   Painel de Gestão RH — base: conexão, login, menu, utilidades
    ===================================================================== */
 'use strict';
 
@@ -36,6 +36,8 @@ const IC = {
   camera: '<path d="M4 8a2 2 0 0 1 2-2h2l1.5-2h5L16 6h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.5"/>',
   doc: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
   seta: '<path d="m6 9 6 6 6-6"/>',
+  lapis: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+  caixa: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1z"/>',
   esq: '<path d="m15 18-6-6 6-6"/>',
   dir: '<path d="m9 18 6-6-6-6"/>',
   editar: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
@@ -231,14 +233,22 @@ const usuarioPorId = (id) => App.usuarios.find((u) => u.id === id);
 const lideresVisiveis = () => App.usuarios.filter((u) => u.ativo && u.segue_rotina);
 const ehGestor = () => !!App.eu && ['executivo', 'gerente', 'admin'].includes(App.eu.perfil);
 const ehAdmin = () => App.eu?.perfil === 'admin';
+// controllers que o líder acompanha (os da base dele)
+const meusControllers = () => (App.eu?.perfil === 'lider'
+  ? App.usuarios.filter((u) => u.perfil === 'controller' && u.ativo && u.base === App.eu.base && u.regional === App.eu.regional) : []);
+// vê outras pessoas além de si: gestores e o líder que tem controller
+const veOutros = () => ehGestor() || meusControllers().length > 0;
+const ehController = (u) => (u?.perfil || '') === 'controller';
 function podeAuditar(usuarioId) {
   const eu = App.eu; const alvo = usuarioPorId(usuarioId);
   if (eu.perfil === 'admin') return true;
   if (!alvo || alvo.id === eu.id) return false;
   if (eu.perfil === 'gerente') return true;
+  if (eu.perfil === 'lider') return alvo.perfil === 'controller' && alvo.base === eu.base && alvo.regional === eu.regional;
   return eu.perfil === 'executivo' && alvo.regional === eu.regional;
 }
-const PERFIL_ROT = { lider: 'Líder', executivo: 'Executivo', gerente: 'Gerente', admin: 'Administrador' };
+const PERFIL_ROT = { lider: 'Líder', controller: 'Controller', executivo: 'Executivo', gerente: 'Gerente', admin: 'Administrador' };
+const NOME_ROTINA = 'Acompanhamento de Rotina';
 const REGIONAIS = ['Floriano', 'Picos', 'AT Sul'];
 const BASES = { Floriano: ['Floriano', 'Bom Jesus', 'São Raimundo Nonato'], Picos: ['Picos', 'Oeiras'], 'AT Sul': ['AT Sul'] };
 
@@ -260,7 +270,7 @@ const ehImagem = (tipo, nome) => /^image\//.test(tipo || '') || /\.(jpe?g|png|we
 
 function thumbHTML(ev, url, { removivel = false } = {}) {
   const dentro = ev.arquivo_removido
-    ? `<div class="doc" title="Apagado após ${DIAS_GUARDA} dias">${ic('doc')}apagado</div>`
+    ? `<div class="doc" title="${ev.removido_por ? `Apagado por ${esc(ev.removido_por)}${ev.removido_em ? ' em ' + fmtDataHora(ev.removido_em) : ''}` : `Apagado após ${DIAS_GUARDA} dias`}">${ic('doc')}${ev.removido_por ? 'removido' : 'apagado'}</div>`
     : ehImagem(ev.tipo, ev.nome_arquivo) && url
       ? `<img src="${esc(url)}" alt="" loading="lazy">`
       : `<div class="doc">${ic('doc')}${esc((ev.nome_arquivo || 'arquivo').slice(0, 18))}</div>`;
@@ -307,13 +317,36 @@ async function expurgoAutomatico() {
 }
 
 /* ---------- pedidos de acesso pendentes (admin) ---------- */
+function marcarBadge(id, n, titulo) {
+  const el = document.getElementById(id); if (!el) return;
+  el.textContent = n || ''; el.classList.toggle('oculto', !n); el.title = n ? titulo : '';
+}
 async function atualizarBadgePedidos() {
   const { count } = await sb.from('rotina_solicitacoes').select('id', { count: 'exact', head: true }).eq('status', 'pendente');
-  const el = document.getElementById('badge-pedidos');
-  if (!el) return;
-  el.textContent = count || '';
-  el.classList.toggle('oculto', !count);
-  el.title = count ? `${count} pedido(s) de acesso aguardando` : '';
+  marcarBadge('badge-pedidos', count, `${count} pedido(s) de acesso aguardando`);
+}
+// correções de apontamento esperando a minha decisão
+async function contarCorrecoes() {
+  if (!App.eu) return 0;
+  const { count } = await sb.from('rotina_v_auditoria').select('id', { count: 'exact', head: true })
+    .eq('correcao_status', 'pendente').eq('auditado_por', App.pessoa.email);
+  return count || 0;
+}
+// pedidos de folga esperando decisão (no meu escopo, menos os meus)
+async function contarPedidosFolga() {
+  if (!bhDecide()) return 0;
+  let q = sb.from('folga').select('id', { count: 'exact', head: true }).eq('status', 'pendente');
+  if (App.bh.colaborador_id) q = q.neq('colaborador_id', App.bh.colaborador_id);
+  const { count } = await q;
+  return count || 0;
+}
+async function atualizarBadges() {
+  try {
+    if (ehPortalAdmin()) await atualizarBadgePedidos();
+    const [c, f] = await Promise.all([veOutros() ? contarCorrecoes() : 0, contarPedidosFolga()]);
+    marcarBadge('badge-correcoes', c, `${c} correção(ões) esperando a sua decisão`);
+    marcarBadge('badge-aprovacoes', f, `${f} pedido(s) de folga aguardando`);
+  } catch (e) { console.warn(e); }
 }
 
 /* ---------- envio de arquivos ---------- */
@@ -350,6 +383,14 @@ async function enviarArquivos(arquivos, usuarioId, dataIso, destino) {
     if (ins.error) { await sb.storage.from(BUCKET).remove([caminho]); throw ins.error; }
   }
 }
+// o administrador apaga só a imagem; o registro e o resultado continuam
+async function apagarArquivoAdmin(ev) {
+  const r = await sb.from('rotina_evidencias').update({ arquivo_removido: true, removido_por: App.pessoa.email, removido_em: new Date().toISOString() }).eq('id', ev.id).select('id');
+  if (r.error) throw r.error;
+  if (!r.data.length) throw new Error('Só o administrador da Rotina pode apagar arquivos.');
+  const st = await sb.storage.from(BUCKET).remove([ev.caminho]);
+  if (st.error) throw st.error;
+}
 async function removerEvidencia(ev) {
   const del = await sb.from('rotina_evidencias').delete().eq('id', ev.id).select();
   if (del.error) throw del.error;
@@ -370,20 +411,54 @@ function thumbsNovos(arquivos, chave) {
 }
 
 /* ---------- filtros de escopo (regional / base / líder) ---------- */
+// Chave de visão: o líder vê "Eu | Controllers da base"; gestores, "Líderes | Controllers | Todos".
+function opcoesVisao() {
+  if (!App.eu) return [];
+  if (App.eu.perfil === 'lider') return meusControllers().length ? [['eu', 'Eu'], ['controllers', meusControllers().length > 1 ? 'Controllers da base' : 'Meu controller']] : [];
+  if (!ehGestor()) return [];
+  return lideresVisiveis().some(ehController) ? [['lideres', 'Líderes'], ['controllers', 'Controllers'], ['todos', 'Todos']] : [];
+}
+function visaoAtual(st) {
+  const op = opcoesVisao().map((o) => o[0]);
+  if (!op.length) return App.eu && !ehGestor() ? 'eu' : 'todos';
+  return op.includes(st.visao) ? st.visao : op[0];
+}
+const NOME_GRUPO = { lideres: 'Líder', controllers: 'Controller', todos: 'Pessoa', eu: 'Pessoa' };
+const rotuloPessoa = (st) => NOME_GRUPO[visaoAtual(st)];
+function passaVisao(perfil, uid, visao) {
+  if (visao === 'eu') return uid === App.eu?.id;
+  if (visao === 'controllers') return perfil === 'controller';
+  if (visao === 'lideres') return perfil !== 'controller';
+  return true;
+}
+function chaveVisaoHTML(st) {
+  const op = opcoesVisao(); if (!op.length) return '';
+  const v = visaoAtual(st);
+  return `<div class="campo"><label>Visão</label><div class="chave" role="group">${op.map(([k, r]) => `<button type="button" data-visao="${k}" class="${v === k ? 'ativo' : ''}">${r}</button>`).join('')}</div></div>`;
+}
 function filtrosEscopoHTML(st, { comBase = true } = {}) {
-  if (!ehGestor()) return '';
-  const lideres = lideresVisiveis();
+  if (!veOutros()) return '';
+  const visao = visaoAtual(st);
+  if (!ehGestor()) {
+    // líder: só a chave e, com mais de um controller, a escolha de quem
+    const cs = meusControllers();
+    return chaveVisaoHTML(st) + (visao === 'controllers' && cs.length > 1
+      ? `<div class="campo largo"><label>Controller</label><select class="input" data-f="lider"><option value="">Todos</option>${cs.map((u) => `<option value="${u.id}" ${st.lider === u.id ? 'selected' : ''}>${esc(u.nome)}</option>`).join('')}</select></div>` : '');
+  }
+  const lideres = lideresVisiveis().filter((u) => passaVisao(u.perfil, u.id, visao));
   const regs = [...new Set(lideres.map((u) => u.regional).filter(Boolean))];
   const regFixa = App.eu.perfil === 'executivo';
   const bases = [...new Set(lideres.filter((u) => !st.regional || u.regional === st.regional).map((u) => u.base || '(sem base)'))];
   const pessoas = lideres.filter((u) => (!st.regional || u.regional === st.regional) && (!st.base || (u.base || '(sem base)') === st.base));
-  return `
+  return `${chaveVisaoHTML(st)}
     ${regFixa ? '' : `<div class="campo"><label>Regional</label><select class="input" data-f="regional"><option value="">Todas</option>${regs.map((r) => `<option ${st.regional === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select></div>`}
     ${comBase ? `<div class="campo"><label>Base</label><select class="input" data-f="base"><option value="">Todas</option>${bases.map((b) => `<option ${st.base === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select></div>` : ''}
-    <div class="campo largo"><label>Líder</label><select class="input" data-f="lider"><option value="">Todos</option>${pessoas.map((u) => `<option value="${u.id}" ${st.lider === u.id ? 'selected' : ''}>${esc(u.nome)}</option>`).join('')}</select></div>`;
+    <div class="campo largo"><label>${NOME_GRUPO[visao]}</label><select class="input" data-f="lider"><option value="">Todos</option>${pessoas.map((u) => `<option value="${u.id}" ${st.lider === u.id ? 'selected' : ''}>${esc(u.nome)}</option>`).join('')}</select></div>`;
 }
 function aplicaEscopo(rows, st) {
-  return rows.filter((r) => (!st.regional || r.regional === st.regional)
+  const visao = visaoAtual(st);
+  return rows.filter((r) => passaVisao(r.perfil ?? usuarioPorId(r.usuario_id)?.perfil, r.usuario_id, visao)
+    && (!st.regional || r.regional === st.regional)
     && (!st.base || (r.base || '(sem base)') === st.base)
     && (!st.lider || r.usuario_id === st.lider));
 }
@@ -395,6 +470,13 @@ function periodoHTML(st, opcoes = ['hoje', 'semana', 'mes', 'mes_ant', '30d', 'l
 }
 // liga os selects data-f ao estado e chama recarregar
 function ligarFiltros(raiz, st, recarregar) {
+  raiz.querySelectorAll('[data-visao]').forEach((b) => {
+    b.addEventListener('click', () => {
+      if (st.visao === b.dataset.visao) return;
+      st.visao = b.dataset.visao; st.lider = ''; st.base = ''; if (App.eu?.perfil !== 'executivo') st.regional = '';
+      recarregar('visao');
+    });
+  });
   raiz.querySelectorAll('[data-f]').forEach((el) => {
     el.addEventListener('change', () => {
       const k = el.dataset.f;
@@ -485,22 +567,33 @@ function telaLogin(modo = 'entrar', msg = '') {
       <div class="campo"><label>Nome completo</label><input class="input" name="nome" required maxlength="120" autocomplete="name"></div>
       <div class="campo"><label>E-mail corporativo</label><input class="input" type="email" name="email" required autocomplete="email" placeholder="nome@${esc(CONFIG.DOMINIO_EMAIL)}"></div>
       <div class="linha-campos" style="margin-bottom:14px"><div class="campo"><label>Base</label><select class="input" name="base" required><option value="">Escolha</option>${bases.map((b) => `<option>${b}</option>`).join('')}</select></div>
-        <div class="campo"><label>Função</label><select class="input" name="funcao" required><option value="">Escolha</option>${['Líder', 'Executivo', 'Gerente', 'Outra'].map((b) => `<option>${b}</option>`).join('')}</select></div></div>
+        <div class="campo"><label>Função</label><select class="input" name="funcao" required><option value="">Escolha</option>${['Colaborador', 'Líder', 'Controller', 'Executivo', 'Gerente', 'Outra'].map((b) => `<option>${b}</option>`).join('')}</select></div></div>
       <div class="campo" style="margin-bottom:14px"><label>Quero acessar</label>
-        <label class="check"><input type="checkbox" name="s_rotina" checked> Rotina do Líder</label>
-        <label class="check"><input type="checkbox" name="s_bh"> Banco de Horas</label></div>
+        <label class="check"><input type="checkbox" name="s_bh"> Banco de Horas (minhas horas e pedido de folga)</label>
+        <label class="check"><input type="checkbox" name="s_rotina"> ${NOME_ROTINA}</label></div>
+      <div class="campo oculto" id="campo-mat" style="margin-bottom:14px"><label>Matrícula</label><input class="input" name="matricula" inputmode="numeric" maxlength="12" placeholder="Como aparece no ponto"></div>
       <div class="campo"><label>Observação (opcional)</label><input class="input" name="obs" maxlength="300"></div>
       <button class="btn btn-primario" type="submit">Enviar pedido</button>
       <div class="rodape-login"><button type="button" class="link-btn" id="troca-modo">Voltar para o login</button></div></form></div>`;
     document.getElementById('troca-modo').onclick = () => telaLogin('entrar');
-    document.getElementById('f-login').onsubmit = async (e) => {
+    const fl = document.getElementById('f-login');
+    const ajusta = () => {
+      const bh = fl.s_bh.checked; document.getElementById('campo-mat').classList.toggle('oculto', !bh); fl.matricula.required = bh && fl.funcao.value === 'Colaborador';
+    };
+    fl.funcao.onchange = () => {
+      if (fl.funcao.value === 'Colaborador') { fl.s_bh.checked = true; fl.s_rotina.checked = false; }
+      if (['Líder', 'Controller'].includes(fl.funcao.value)) fl.s_rotina.checked = true;
+      ajusta();
+    };
+    fl.s_bh.onchange = ajusta;
+    fl.onsubmit = async (e) => {
       e.preventDefault();
       const f = e.target; const btn = f.querySelector('button[type=submit]'); const caixa = document.getElementById('login-msg');
       const sistemas = [f.s_rotina.checked && 'rotina', f.s_bh.checked && 'bh'].filter(Boolean);
       if (!sistemas.length) { caixa.innerHTML = '<div class="erro-box">Marque pelo menos um sistema.</div>'; return; }
       btn.disabled = true;
       try {
-        const { data, error } = await sb.rpc('rotina_solicitar_acesso', { p_nome: f.nome.value, p_email: f.email.value, p_base: f.base.value, p_funcao: f.funcao.value, p_obs: f.obs.value, p_sistemas: sistemas });
+        const { data, error } = await sb.rpc('rotina_solicitar_acesso', { p_nome: f.nome.value, p_email: f.email.value, p_base: f.base.value, p_funcao: f.funcao.value, p_obs: f.obs.value, p_sistemas: sistemas, p_matricula: f.s_bh.checked ? f.matricula.value : null });
         if (error) throw error;
         const txt = {
           enviado: 'Pedido enviado. Quando o administrador aprovar, ele te passa a senha provisória.',
@@ -523,7 +616,7 @@ function telaLogin(modo = 'entrar', msg = '') {
   }
   app.innerHTML = `<div class="login-wrap"><form class="login-card" id="f-login">${marca}
     <h2>${esqueci ? 'Recuperar senha' : 'Entrar'}</h2>
-    <p>${esqueci ? 'Enviaremos um código para o seu e-mail corporativo.' : 'Um acesso só para o Banco de Horas e a Rotina do Líder.'}</p>
+    <p>${esqueci ? 'Enviaremos um código para o seu e-mail corporativo.' : 'Um acesso só para o Banco de Horas e o Acompanhamento de Rotina.'}</p>
     <div id="login-msg">${msg}</div>
     <div class="campo"><label>E-mail corporativo</label><input class="input" type="email" name="email" required autocomplete="username" placeholder="nome@${esc(CONFIG.DOMINIO_EMAIL)}"></div>
     ${esqueci ? '' : '<div class="campo"><label>Senha</label><input class="input" type="password" name="senha" required autocomplete="current-password"></div>'}
@@ -562,7 +655,7 @@ async function sair() { await sb.auth.signOut(); App.eu = null; App.bh = null; A
 function trocarSenha() {
   const m = abrirModal({
     titulo: 'Trocar senha',
-    corpo: `<div class="small muted" style="margin-bottom:10px">Vale para o Banco de Horas e a Rotina do Líder. Pelo menos 8 caracteres, com letras e números.</div>
+    corpo: `<div class="small muted" style="margin-bottom:10px">Vale para o Banco de Horas e o Acompanhamento de Rotina. Pelo menos 8 caracteres, com letras e números.</div>
             <div class="campo"><label>Nova senha</label><input class="input" type="password" id="ns1" minlength="8"></div>
             <div class="campo"><label>Repita a senha</label><input class="input" type="password" id="ns2" minlength="8"></div>`,
     rodape: '<button class="btn" data-fechar>Cancelar</button><button class="btn btn-primario" id="ns-ok">Salvar</button>',
@@ -582,32 +675,36 @@ function trocarSenha() {
 const temRotina = () => !!App.eu;
 const temBH = () => !!App.bh;
 const ehPortalAdmin = () => App.bh?.perfil === 'administrador' || App.eu?.perfil === 'admin';
-const PERFIL_BH_ROT = { administrador: 'Administrador', gerente: 'Gerente', executivo: 'Executivo', consulta: 'Consulta' };
+const PERFIL_BH_ROT = { administrador: 'Administrador', gerente: 'Gerente', executivo: 'Executivo', consulta: 'Consulta', colaborador: 'Colaborador' };
+const bhColaborador = () => App.bh?.perfil === 'colaborador';
+const bhDecide = () => ['administrador', 'gerente', 'executivo'].includes(App.bh?.perfil);
+const bhTemCadastro = () => !!App.bh?.colaborador_id;
 
 function itensMenu() {
   const eu = App.eu; const itens = [];
   itens.push({ rota: 'inicio', rot: 'Início', ic: 'casa' });
   if (temRotina()) {
-    itens.push({ sep: 'Rotina do Líder' });
-    if (eu.segue_rotina || ehGestor()) itens.push({ rota: 'rotina', rot: eu.segue_rotina ? 'Minha Rotina' : 'Rotina dos líderes', ic: 'rotina' });
+    itens.push({ sep: NOME_ROTINA, grupo: 'rotina' });
+    if (eu.segue_rotina || veOutros()) itens.push({ rota: 'rotina', rot: eu.segue_rotina ? 'Minha Rotina' : 'Rotina da equipe', ic: 'rotina' });
     itens.push({ rota: 'dashboard', rot: 'Dashboard', ic: 'dash' });
-    itens.push({ rota: 'registros', rot: 'Registros', ic: 'registros' });
     itens.push({ rota: 'relatorios', rot: 'Relatórios', ic: 'relatorio' });
     itens.push({ rota: 'evidencias', rot: 'Evidências', ic: 'evid' });
-    if (ehGestor()) {
-      itens.push({ rota: 'auditoria', rot: 'Auditoria', ic: 'auditoria' });
+    if (veOutros()) {
+      itens.push({ rota: 'auditoria', rot: 'Auditoria', ic: 'auditoria', badge: 'badge-correcoes' });
       itens.push({ rota: 'ausencias', rot: 'Ausências', ic: 'ausencia' });
     }
     if (ehAdmin()) itens.push({ rota: 'admin', rot: 'Configurar a Rotina', ic: 'admin' });
   }
   if (temBH()) {
-    itens.push({ sep: 'Banco de Horas' });
-    itens.push({ rota: 'bh', rot: 'Painel do BH', ic: 'relogio' });
+    itens.push({ sep: 'Banco de Horas', grupo: 'bh' });
+    if (bhTemCadastro()) itens.push({ rota: 'bh-minhas', rot: 'Minhas horas', ic: 'relogio' });
+    if (!bhColaborador()) itens.push({ rota: 'bh', rot: 'Painel do BH', ic: 'dash' });
+    if (bhDecide()) itens.push({ rota: 'bh-aprovacoes', rot: 'Aprovações', ic: 'check', badge: 'badge-aprovacoes' });
     if (App.bh.perfil === 'administrador') itens.push({ rota: 'bh-importar', rot: 'Importar ponto', ic: 'baixar' });
   }
   if (ehPortalAdmin()) {
-    itens.push({ sep: 'Administração' });
-    itens.push({ rota: 'pessoas', rot: 'Pessoas e acessos', ic: 'usuarios', badge: true });
+    itens.push({ sep: 'Administração', grupo: 'adm' });
+    itens.push({ rota: 'pessoas', rot: 'Pessoas e acessos', ic: 'usuarios', badge: 'badge-pedidos' });
     itens.push({ rota: 'feriados', rot: 'Feriados', ic: 'cal' });
   }
   return itens;
@@ -616,10 +713,36 @@ function linhaPerfil() {
   const partes = [];
   if (App.eu) {
     const eu = App.eu;
-    const esc2 = eu.perfil === 'lider' ? (eu.base || '') : eu.perfil === 'executivo' ? `Regional ${eu.regional}` : '';
+    const esc2 = ['lider', 'controller'].includes(eu.perfil) ? (eu.base || '') : eu.perfil === 'executivo' ? `Regional ${eu.regional}` : '';
     partes.push(PERFIL_ROT[eu.perfil] + (esc2 ? ' · ' + esc2 : ''));
   } else if (App.bh) partes.push(PERFIL_BH_ROT[App.bh.perfil] + ' (Banco de Horas)');
   return partes.join(' · ');
+}
+// menu em seções retráteis (o navegador lembra quais ficaram fechadas)
+function gruposFechados() { try { return JSON.parse(localStorage.getItem('painel-menu-fechado') || '[]'); } catch { return []; } }
+function guardarGrupos(l) { try { localStorage.setItem('painel-menu-fechado', JSON.stringify(l)); } catch { /* sem armazenamento */ } }
+function menuHTML() {
+  const fechados = gruposFechados(); let html = ''; let aberto = false;
+  for (const i of itensMenu()) {
+    if (i.sep) {
+      if (aberto) html += '</div>';
+      const f = fechados.includes(i.grupo);
+      html += `<button type="button" class="nav-sep ${f ? 'fechado' : ''}" data-grupo="${i.grupo}" aria-expanded="${!f}">${esc(i.sep)}${ic('seta', 'class="nav-seta"')}</button><div class="nav-grupo ${f ? 'fechado' : ''}" data-g="${i.grupo}">`;
+      aberto = true; continue;
+    }
+    html += i.href ? `<a href="${esc(i.href)}" target="_blank" rel="noopener">${ic(i.ic)}<span>${i.rot}</span>${ic('externo', 'style="width:14px;height:14px;margin-left:auto;opacity:.6"')}</a>`
+      : `<a href="#/${i.rota}" data-rota="${i.rota}">${ic(i.ic)}<span>${i.rot}</span>${i.badge ? `<b class="nav-badge oculto" id="${i.badge}"></b>` : ''}</a>`;
+  }
+  if (aberto) html += '</div>';
+  return html;
+}
+function ligarMenu() {
+  document.querySelectorAll('.nav-sep[data-grupo]').forEach((b) => b.onclick = () => {
+    const g = b.dataset.grupo; const grupo = document.querySelector(`.nav-grupo[data-g="${g}"]`);
+    const fechar = !grupo.classList.contains('fechado');
+    grupo.classList.toggle('fechado', fechar); b.classList.toggle('fechado', fechar); b.setAttribute('aria-expanded', String(!fechar));
+    const l = gruposFechados().filter((x) => x !== g); if (fechar) l.push(g); guardarGrupos(l);
+  });
 }
 function montarLayout() {
   const p = App.pessoa;
@@ -630,9 +753,7 @@ function montarLayout() {
       <div class="fundo-menu" id="fundo-menu"></div>
       <aside class="sidebar" id="sidebar">
         ${MARCA_HTML}
-        <nav class="nav">${itensMenu().map((i) => i.sep ? `<div class="nav-sep">${i.sep}</div>`
-          : i.href ? `<a href="${esc(i.href)}" target="_blank" rel="noopener">${ic(i.ic)}<span>${i.rot}</span>${ic('externo', 'style="width:14px;height:14px;margin-left:auto;opacity:.6"')}</a>`
-          : `<a href="#/${i.rota}" data-rota="${i.rota}">${ic(i.ic)}<span>${i.rot}</span>${i.badge ? '<b class="nav-badge oculto" id="badge-pedidos"></b>' : ''}</a>`).join('')}</nav>
+        <nav class="nav">${menuHTML()}</nav>
         <div class="usuario-box">
           <div class="quem"><div class="avatar">${esc(iniciais(p.nome))}</div><div style="min-width:0"><b>${esc(p.nome)}</b><span>${esc(linhaPerfil())}</span></div></div>
           <div class="acoes"><button class="btn" id="btn-senha">${ic('chave')} Senha</button><button class="btn" id="btn-sair">${ic('sair')} Sair</button></div>
@@ -642,6 +763,7 @@ function montarLayout() {
     </div>`;
   document.getElementById('btn-sair').onclick = sair;
   document.getElementById('btn-senha').onclick = trocarSenha;
+  ligarMenu();
   const sbar = document.getElementById('sidebar'); const fundo = document.getElementById('fundo-menu');
   const fechaMenu = () => { sbar.classList.remove('aberta'); fundo.classList.remove('ativo'); };
   document.getElementById('abre-menu').onclick = () => { sbar.classList.add('aberta'); fundo.classList.add('ativo'); };
@@ -652,8 +774,12 @@ async function rotear() {
   if (!App.pessoa) return;
   const permitidas = itensMenu().filter((i) => i.rota).map((i) => i.rota);
   let rota = (location.hash.replace(/^#\/?/, '').split('?')[0]) || 'inicio';
+  if (rota === 'registros' && permitidas.includes('relatorios')) { location.replace('#/relatorios?detalhado'); return; }
   if (!permitidas.includes(rota)) rota = 'inicio';
   document.querySelectorAll('.nav a').forEach((a) => a.classList.toggle('ativo', a.dataset.rota === rota));
+  // a seção da página aberta fica aberta
+  const ativo = document.querySelector('.nav a.ativo'); const grupo = ativo?.closest('.nav-grupo');
+  if (grupo?.classList.contains('fechado')) { grupo.classList.remove('fechado'); document.querySelector(`.nav-sep[data-grupo="${grupo.dataset.g}"]`)?.classList.remove('fechado'); }
   destruirGraficos();
   fecharModal();
   App.paginaAtual = rota;
@@ -674,7 +800,7 @@ async function iniciarSessao() {
   // acesso à Rotina e ao Banco de Horas (cada um lê só o próprio cadastro)
   const [rot, bh] = await Promise.all([
     sb.from('rotina_usuarios').select('*').eq('email', email).maybeSingle(),
-    sb.from('usuario_perfil').select('user_id,nome,email,perfil,unidade_id,ativo,precisa_trocar_senha').eq('user_id', session.user.id).maybeSingle(),
+    sb.from('usuario_perfil').select('user_id,nome,email,perfil,unidade_id,ativo,precisa_trocar_senha,colaborador_id').eq('user_id', session.user.id).maybeSingle(),
   ]);
   App.eu = rot.data && rot.data.ativo ? rot.data : null;
   App.bh = bh.data && bh.data.ativo ? bh.data : null;
@@ -689,7 +815,7 @@ async function iniciarSessao() {
   montarLayout();
   rotear();
   if (ehAdmin()) expurgoAutomatico();
-  if (ehPortalAdmin()) atualizarBadgePedidos();
+  atualizarBadges();
 }
 
 window.addEventListener('hashchange', rotear);

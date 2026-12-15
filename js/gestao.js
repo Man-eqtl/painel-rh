@@ -6,8 +6,14 @@
 /* ---------------- Auditoria ---------------- */
 const stAud = { periodo: '30d', ...periodoPreset('30d'), regional: '', base: '', lider: '', atividade: '', aud: 'aprovado', soEvid: true, limite: 30 };
 
+function podeDecidirCorrecao(x) {
+  if (x.auditado_por === App.pessoa.email) return true;
+  return ehPortalAdmin() && !App.usuarios.some((u) => u.email === x.auditado_por && u.ativo);
+}
 Paginas.auditoria = async (alvo) => {
   const st = stAud;
+  if (location.hash.includes('?correcoes')) { st.aud = 'correcao'; history.replaceState(null, '', '#/auditoria'); }
+  if (App.eu.perfil === 'lider' && !st.visao) st.visao = 'controllers'; // o líder audita os controllers, não a si mesmo
   alvo.innerHTML = `
     <div class="pagina-cab"><div><h1>Auditoria</h1><p>Todas as evidências entram aprovadas. Rejeite só o que não estiver ok: a atividade passa a contar como não cumprida.</p></div></div>
     <div class="card"><div class="filtros" id="au-filtros"></div></div>
@@ -17,7 +23,7 @@ Paginas.auditoria = async (alvo) => {
   const desenhaFiltros = () => {
     filtros.innerHTML = periodoHTML(st, ['semana', '30d', 'mes', 'mes_ant', 'livre']) + filtrosEscopoHTML(st) + `
       <div class="campo largo"><label>Atividade</label><select class="input" data-f="atividade"><option value="">Todas</option>${App.atividades.map((a) => `<option value="${a.id}" ${String(a.id) === st.atividade ? 'selected' : ''}>${esc(a.titulo)}</option>`).join('')}</select></div>
-      <div class="campo"><label>Auditoria</label><select class="input" data-f="aud"><option value="aprovado" ${st.aud === 'aprovado' ? 'selected' : ''}>Aprovados</option><option value="rejeitado" ${st.aud === 'rejeitado' ? 'selected' : ''}>Rejeitados</option><option value="" ${st.aud === '' ? 'selected' : ''}>Todos</option></select></div>
+      <div class="campo"><label>Auditoria</label><select class="input" data-f="aud"><option value="aprovado" ${st.aud === 'aprovado' ? 'selected' : ''}>Aprovados</option><option value="rejeitado" ${st.aud === 'rejeitado' ? 'selected' : ''}>Rejeitados</option><option value="correcao" ${st.aud === 'correcao' ? 'selected' : ''}>Correções para decidir</option><option value="" ${st.aud === '' ? 'selected' : ''}>Todos</option></select></div>
       <div class="campo"><label>&nbsp;</label><label class="check"><input type="checkbox" id="au-evid" ${st.soEvid ? 'checked' : ''}> Só com evidência</label></div>`;
     ligarFiltros(filtros, st, async (k) => { desenhaFiltros(); st.limite = 30; if (['periodo', 'de', 'ate'].includes(k)) await buscar(); else desenhar(); });
     filtros.querySelector('#au-evid').onchange = (e) => { st.soEvid = e.target.checked; st.limite = 30; desenhar(); };
@@ -29,8 +35,16 @@ Paginas.auditoria = async (alvo) => {
     desenhar();
   };
   const desenhar = async () => {
-    const lista = aplicaEscopo(todas, st).filter((x) => (!st.atividade || x.atividade_id === Number(st.atividade)) && (!st.aud || x.auditoria === st.aud) && (!st.soEvid || x.evidencias > 0));
-    if (!lista.length) { corpo.innerHTML = `<div class="card">${vazio('Nada para auditar com esses filtros.', 'auditoria')}</div>`; return; }
+    const corr = st.aud === 'correcao';
+    const lista = (corr ? todas : aplicaEscopo(todas, st)).filter((x) => (!st.atividade || x.atividade_id === Number(st.atividade))
+      && (corr ? x.correcao_status === 'pendente' && podeDecidirCorrecao(x) : (!st.aud || x.auditoria === st.aud) && (!st.soEvid || x.evidencias > 0)));
+    const nCorr = todas.filter((x) => x.correcao_status === 'pendente' && podeDecidirCorrecao(x)).length;
+    const avisoCorr = !corr && nCorr ? `<div class="alerta info" style="margin:0 0 12px">${ic('info')}<div><b>${nCorr}</b> correção(ões) de apontamento esperando a sua decisão. <button class="link-btn" id="au-ver-corr">Ver agora</button></div></div>` : '';
+    if (!lista.length) {
+      corpo.innerHTML = avisoCorr + `<div class="card">${vazio(corr ? 'Nenhuma correção esperando a sua decisão.' : 'Nada para auditar com esses filtros.', 'auditoria')}</div>`;
+      corpo.querySelector('#au-ver-corr')?.addEventListener('click', () => { st.aud = 'correcao'; desenhaFiltros(); desenhar(); });
+      return;
+    }
     const pag = lista.slice(0, st.limite);
     const regIds = pag.filter((x) => x.tipo === 'registro').map((x) => x.id);
     const lanIds = pag.filter((x) => x.tipo === 'lancamento').map((x) => x.id);
@@ -41,20 +55,33 @@ Paginas.auditoria = async (alvo) => {
     const evs = [...(er.data || []), ...(el.data || [])];
     const urls = await linksAssinados(evs.filter((e) => ehImagem(e.tipo, e.nome_arquivo) && !e.arquivo_removido).map((e) => e.caminho));
     const evDe = (x) => evs.filter((e) => (x.tipo === 'registro' ? e.registro_id : e.lancamento_id) === x.id);
-    corpo.innerHTML = `<div class="small muted" style="margin-bottom:8px">${lista.length} item(ns)</div>
+    corpo.innerHTML = `${avisoCorr}<div class="small muted" style="margin-bottom:8px">${lista.length} item(ns)</div>
       ${pag.map((x) => `<div class="aud-item ${x.auditoria === 'rejeitado' ? 'rej' : ''}" data-k="${x.tipo}:${x.id}">
         <div class="aud-topo"><div><b>${esc(x.atividade)}</b> ${x.tipo === 'lancamento' ? '<span class="chip ouro">meta do mês</span>' : ''}
-          <div class="muted">${esc(x.nome)} · ${esc(x.base || x.regional || '')} · ${DIAS_CURTO[diaSemana(x.data)]} ${fmtData(x.data)}</div></div>
+          <div class="muted">${esc(x.nome)} · ${esc(PERFIL_ROT[x.perfil] || '')} · ${esc(x.base || x.regional || '')} · ${DIAS_CURTO[diaSemana(x.data)]} ${fmtData(x.data)}</div></div>
           <div class="aud-acoes">${x.auditoria === 'rejeitado' ? selo('rejeitado') : '<span class="selo s-aprovado">Aprovado</span>'}
-            ${podeAuditar(x.usuario_id) ? (x.auditoria === 'rejeitado'
-              ? `<button class="btn btn-peq" data-desfazer>Desfazer rejeição</button>`
-              : `<button class="btn btn-peq btn-perigo" data-rejeitar>${ic('x')} Rejeitar</button>`) : ''}</div></div>
+            ${x.correcao_status === 'pendente' && podeDecidirCorrecao(x)
+              ? `<button class="btn btn-peq btn-primario" data-aceitar>${ic('check')} Aceitar correção</button><button class="btn btn-peq btn-perigo" data-manter>Manter rejeição</button>`
+              : podeAuditar(x.usuario_id) && x.correcao_status !== 'pendente' ? (x.auditoria === 'rejeitado'
+                ? `<button class="btn btn-peq" data-desfazer>Desfazer rejeição</button>`
+                : `<button class="btn btn-peq btn-perigo" data-rejeitar>${ic('x')} Rejeitar</button>`) : ''}</div></div>
         ${x.texto ? `<div class="aud-texto">${esc(x.texto)}</div>` : ''}
-        ${x.auditoria === 'rejeitado' ? `<div class="aviso-rej mt-s" style="margin-bottom:0"><b>Motivo:</b> ${esc(x.auditoria_motivo || '')} <span class="small">· ${esc(x.auditado_por || '')} em ${fmtDataHora(x.auditado_em)}</span></div>` : ''}
-        ${evDe(x).length ? `<div class="evid-lista">${evDe(x).map((e) => thumbHTML(e, urls[e.caminho])).join('')}</div>` : '<div class="small muted mt-s">Sem evidência anexada.</div>'}
+        ${blocoCorrecao(x, false, x.tipo, x.id)}
+        ${evDe(x).length ? `<div class="evid-lista">${evDe(x).map((e) => thumbHTML(e, urls[e.caminho], { removivel: ehAdmin() && !e.arquivo_removido })).join('')}</div>${ehAdmin() ? '<div class="small muted mt-s">Como administrador, o × no arquivo apaga só a imagem (o registro e o resultado continuam).</div>' : ''}` : '<div class="small muted mt-s">Sem evidência anexada.</div>'}
       </div>`).join('')}
       ${lista.length > st.limite ? `<div class="mt" style="text-align:center"><button class="btn" id="au-mais">Carregar mais (${lista.length - st.limite})</button></div>` : ''}`;
-    corpo.querySelectorAll('[data-ver-evid]').forEach((t) => t.onclick = () => { const e = evs.find((v) => v.id === Number(t.dataset.verEvid)); linksAssinados([e.caminho]).then((m) => verEvidencia(e, m[e.caminho])); });
+    corpo.querySelector('#au-ver-corr')?.addEventListener('click', () => { st.aud = 'correcao'; desenhaFiltros(); desenhar(); });
+    corpo.querySelectorAll('[data-ver-evid]').forEach((t) => t.onclick = (ev) => {
+      if (ev.target.closest('[data-tirar-evid]')) return;
+      const e = evs.find((v) => v.id === Number(t.dataset.verEvid)); if (e.arquivo_removido) return; linksAssinados([e.caminho]).then((m) => verEvidencia(e, m[e.caminho]));
+    });
+    corpo.querySelectorAll('[data-tirar-evid]').forEach((b) => b.onclick = async (ev) => {
+      ev.stopPropagation();
+      const e = evs.find((v) => v.id === Number(b.dataset.tirarEvid));
+      if (!e || !(await confirmar('Apagar este arquivo? A imagem sai do sistema. O registro, a situação e a auditoria continuam como estão.', { ok: 'Apagar arquivo', perigo: true }))) return;
+      try { await apagarArquivoAdmin(e); toast('Arquivo apagado.', 'ok'); Object.assign(e, { arquivo_removido: true, removido_por: App.pessoa.email }); desenhar(); }
+      catch (err) { toast(erroMsg(err), 'erro'); }
+    });
     const mais = corpo.querySelector('#au-mais'); if (mais) mais.onclick = () => { st.limite += 30; desenhar(); };
     corpo.querySelectorAll('.aud-item').forEach((card) => {
       const [tipo, id] = card.dataset.k.split(':');
@@ -63,8 +90,8 @@ Paginas.auditoria = async (alvo) => {
       if (rej) rej.onclick = () => {
         const m = abrirModal({
           titulo: 'Rejeitar evidência',
-          corpo: `<p style="margin-top:0"><b>${esc(item.atividade)}</b> · ${esc(item.nome)} · ${fmtData(item.data)}</p><p class="small muted">A atividade passa a contar como <b>não cumprida</b> para o líder.</p>
-            <div class="campo"><label>Motivo (o líder vai ver)</label><textarea class="input" id="au-motivo" placeholder="Ex.: a foto não mostra o DDS / arquivo de outro dia"></textarea></div>`,
+          corpo: `<p style="margin-top:0"><b>${esc(item.atividade)}</b> · ${esc(item.nome)} · ${fmtData(item.data)}</p><p class="small muted">A atividade passa a contar como <b>não cumprida</b>. A pessoa tem 3 dias para pedir a correção, e quem decide é você.</p>
+            <div class="campo"><label>Motivo (a pessoa vai ver)</label><textarea class="input" id="au-motivo" placeholder="Ex.: a foto não mostra o DDS / arquivo de outro dia"></textarea></div>`,
           rodape: '<button class="btn" data-fechar>Cancelar</button><button class="btn btn-perigo" id="au-ok">Rejeitar</button>',
         });
         m.querySelector('#au-ok').onclick = async () => {
@@ -72,7 +99,7 @@ Paginas.auditoria = async (alvo) => {
           if (!motivo) return toast('Informe o motivo.', 'erro');
           const { error } = await sb.rpc('rotina_auditar', { p_tipo: tipo, p_id: Number(id), p_rejeitar: true, p_motivo: motivo });
           if (error) return toast(erroMsg(error), 'erro');
-          Object.assign(item, { auditoria: 'rejeitado', auditoria_motivo: motivo, auditado_por: App.eu.email, auditado_em: new Date().toISOString() });
+          Object.assign(item, { auditoria: 'rejeitado', auditoria_motivo: motivo, auditado_por: App.eu.email, auditado_em: new Date().toISOString(), correcao_status: null, correcao_texto: null });
           fecharModal(); toast('Rejeitado.', 'ok'); desenhar();
         };
       };
@@ -84,6 +111,28 @@ Paginas.auditoria = async (alvo) => {
         Object.assign(item, { auditoria: 'aprovado', auditoria_motivo: null });
         toast('Rejeição desfeita.', 'ok'); desenhar();
       };
+      const decidir = async (aceitar) => {
+        let resposta = null;
+        if (!aceitar) {
+          const m = abrirModal({
+            titulo: 'Manter a rejeição',
+            corpo: `<p style="margin-top:0"><b>${esc(item.atividade)}</b> · ${esc(item.nome)} · ${fmtData(item.data)}</p>
+              <div class="corr-box" style="margin:0 0 12px"><b>Explicação da pessoa:</b> ${esc(item.correcao_texto || '')}</div>
+              <p class="small muted">A decisão é final: a pessoa não pode pedir outra correção deste apontamento.</p>
+              <div class="campo"><label>Por que a rejeição continua (a pessoa vai ver)</label><textarea class="input" id="au-resp"></textarea></div>`,
+            rodape: '<button class="btn" data-fechar>Cancelar</button><button class="btn btn-perigo" id="au-resp-ok">Manter rejeição</button>',
+          });
+          resposta = await new Promise((ok) => { m.querySelector('#au-resp-ok').onclick = () => { const v = m.querySelector('#au-resp').value.trim(); if (!v) return toast('Explique a decisão.', 'erro'); ok(v); }; m.querySelector('[data-fechar]').addEventListener('click', () => ok(undefined)); });
+          if (resposta === undefined) return;
+        } else if (!(await confirmar('Aceitar a correção? A rejeição cai e a atividade volta a contar como cumprida.', { ok: 'Aceitar correção' }))) return;
+        const { error } = await sb.rpc('rotina_decidir_correcao', { p_tipo: tipo, p_id: Number(id), p_aceitar: aceitar, p_resposta: resposta });
+        if (error) return toast(erroMsg(error), 'erro');
+        fecharModal();
+        Object.assign(item, { correcao_status: aceitar ? 'aceita' : 'mantida', correcao_resposta: resposta, correcao_decidido_por: App.pessoa.email, correcao_decidido_em: new Date().toISOString(), auditoria: aceitar ? 'aprovado' : item.auditoria });
+        toast(aceitar ? 'Correção aceita.' : 'Rejeição mantida.', 'ok'); atualizarBadges(); desenhar();
+      };
+      card.querySelector('[data-aceitar]')?.addEventListener('click', () => decidir(true));
+      card.querySelector('[data-manter]')?.addEventListener('click', () => decidir(false));
     });
   };
   desenhaFiltros();
@@ -92,9 +141,10 @@ Paginas.auditoria = async (alvo) => {
 
 /* ---------------- Ausências ---------------- */
 Paginas.ausencias = async (alvo) => {
-  const lideres = lideresVisiveis();
+  // quem posso lançar: gestores, a equipe toda; o líder, os controllers da base dele
+  const lideres = ehGestor() ? lideresVisiveis() : meusControllers();
   alvo.innerHTML = `
-    <div class="pagina-cab"><div><h1>Ausências</h1><p>Folga, férias, atestado ou treinamento: os dias lançados não contam na aderência do líder</p></div>
+    <div class="pagina-cab"><div><h1>Ausências</h1><p>Folga, férias, atestado ou treinamento: os dias lançados não contam na aderência. Folga de dia inteiro aprovada no Banco de Horas entra sozinha.</p></div>
       <button class="btn btn-primario" id="as-novo">${ic('mais')} Lançar ausência</button></div>
     <div class="card"><div class="filtros"><div class="campo"><label>Mostrar</label><select class="input" id="as-filtro"><option value="futuras">De hoje em diante</option><option value="todas">Todas</option></select></div></div></div>
     <div id="as-corpo" class="mt"></div>`;
@@ -105,12 +155,12 @@ Paginas.ausencias = async (alvo) => {
     if (alvo.querySelector('#as-filtro').value === 'futuras') q = q.gte('data_fim', hojeSP());
     const { data, error } = await q;
     if (error) throw error;
-    corpo.innerHTML = data.length ? `<div class="tabela-wrap"><table class="tabela"><thead><tr><th>Líder</th><th>Período</th><th>Motivo</th><th>Observação</th><th>Lançado por</th><th></th></tr></thead><tbody>
+    corpo.innerHTML = data.length ? `<div class="tabela-wrap"><table class="tabela"><thead><tr><th>Pessoa</th><th>Período</th><th>Motivo</th><th>Observação</th><th>Lançado por</th><th></th></tr></thead><tbody>
       ${data.map((a) => { const u = usuarioPorId(a.usuario_id); const dias = diasUteis(a.data_inicio, a.data_fim).length; return `<tr>
-        <td class="nowrap"><b>${esc(u?.nome || '?')}</b><div class="small muted">${esc(u?.base || u?.regional || '')}</div></td>
+        <td class="nowrap"><b>${esc(u?.nome || '?')}</b><div class="small muted">${esc(PERFIL_ROT[u?.perfil] || '')}${u?.base || u?.regional ? ' · ' + esc(u.base || u.regional) : ''}</div></td>
         <td class="nowrap">${fmtData(a.data_inicio)}${a.data_fim !== a.data_inicio ? ` a ${fmtData(a.data_fim)}` : ''}<div class="small muted">${dias} dia(s) útil(eis)</div></td>
-        <td>${esc(a.motivo)}</td><td class="small">${esc(a.observacao || '')}</td><td class="small muted">${esc(a.lancado_por || '')}</td>
-        <td class="r"><button class="icone-btn" data-apagar="${a.id}" title="Apagar">${ic('lixo')}</button></td></tr>`; }).join('')}</tbody></table></div>`
+        <td>${esc(a.motivo)}${a.folga_id ? ' <span class="chip">vinda do Banco de Horas</span>' : ''}</td><td class="small">${esc(a.observacao || '')}</td><td class="small muted">${esc(a.lancado_por || '')}</td>
+        <td class="r">${a.folga_id ? '<span class="small muted" title="Para mudar, altere a folga no Banco de Horas">pelo BH</span>' : lideres.some((x) => x.id === a.usuario_id) ? `<button class="icone-btn" data-apagar="${a.id}" title="Apagar">${ic('lixo')}</button>` : ''}</td></tr>`; }).join('')}</tbody></table></div>`
       : `<div class="card">${vazio('Nenhuma ausência lançada.', 'ausencia')}</div>`;
     corpo.querySelectorAll('[data-apagar]').forEach((b) => b.onclick = async () => {
       if (!(await confirmar('Apagar esta ausência? Os dias voltam a contar na aderência.', { ok: 'Apagar', perigo: true }))) return;
@@ -124,7 +174,7 @@ Paginas.ausencias = async (alvo) => {
     const h = hojeSP();
     const m = abrirModal({
       titulo: 'Lançar ausência',
-      corpo: `<div class="campo"><label>Líder</label><select class="input" id="as-u">${lideres.map((u) => `<option value="${u.id}">${esc(u.nome)}${u.base ? ' · ' + esc(u.base) : ''}</option>`).join('')}</select></div>
+      corpo: `<div class="campo"><label>Pessoa</label><select class="input" id="as-u">${lideres.map((u) => `<option value="${u.id}">${esc(u.nome)} · ${esc(PERFIL_ROT[u.perfil] || '')}${u.base ? ' · ' + esc(u.base) : ''}</option>`).join('')}</select></div>
         <div class="linha-campos"><div class="campo"><label>De</label><input type="date" class="input" id="as-de" value="${h}"></div><div class="campo"><label>Até</label><input type="date" class="input" id="as-ate" value="${h}"></div></div>
         <div class="campo"><label>Motivo</label><select class="input" id="as-mot">${['Folga', 'Férias', 'Atestado', 'Treinamento', 'Outro'].map((x) => `<option>${x}</option>`).join('')}</select></div>
         <div class="campo"><label>Observação</label><input class="input" id="as-obs"></div>`,
@@ -147,10 +197,10 @@ const stAdm = { aba: 'atividades', dia: 1 };
 /* Configurar a Rotina (admin da Rotina): atividades, metas, armazenamento e histórico.
    Pessoas, pedidos de acesso e feriados ficam na Administração do portal (portal.js). */
 Paginas.admin = async (alvo) => {
-  const abas = [['atividades', 'Atividades', 'lista'], ['metas', 'Metas por líder', 'alvo'], ['espaco', 'Armazenamento', 'disco'], ['log', 'Histórico da Rotina', 'historico']];
+  const abas = [['atividades', 'Atividades', 'lista'], ['metas', 'Metas por pessoa', 'alvo'], ['espaco', 'Armazenamento', 'disco'], ['log', 'Histórico da Rotina', 'historico']];
   if (!abas.some(([k]) => k === stAdm.aba)) stAdm.aba = 'atividades';
   alvo.innerHTML = `
-    <div class="pagina-cab"><div><h1>Configurar a Rotina</h1><p>Atividades, metas por líder, espaço das evidências e histórico de alterações</p></div></div>
+    <div class="pagina-cab"><div><h1>Configurar a Rotina</h1><p>Atividades e metas de líderes e controllers, espaço das evidências e histórico de alterações</p></div></div>
     <div class="abas">${abas.map(([k, r, i]) => `<button data-aba="${k}" class="${stAdm.aba === k ? 'ativo' : ''}">${ic(i)} ${r}</button>`).join('')}</div>
     <div id="ad-corpo"></div>`;
   alvo.querySelectorAll('.abas button').forEach((b) => b.onclick = () => { stAdm.aba = b.dataset.aba; Paginas.admin(alvo); });
@@ -162,20 +212,24 @@ Paginas.admin = async (alvo) => {
 
 function admAtividades(corpo, recarregar) {
   const filtros = [[1, 'Seg'], [2, 'Ter'], [3, 'Qua'], [4, 'Qui'], [5, 'Sex'], ['mensal', 'Metas do mês'], ['todas', 'Todas']];
-  const lista = App.atividades.filter((a) => stAdm.dia === 'todas' ? true : stAdm.dia === 'mensal' ? a.tipo === 'mensal' : a.tipo !== 'mensal' && a.dias_semana.includes(stAdm.dia))
+  stAdm.pub ||= 'todos';
+  const lista = App.atividades.filter((a) => (stAdm.dia === 'todas' ? true : stAdm.dia === 'mensal' ? a.tipo === 'mensal' : a.tipo !== 'mensal' && a.dias_semana.includes(stAdm.dia))
+      && (stAdm.pub === 'todos' || a.publico === stAdm.pub || a.publico === 'ambos'))
     .sort((a, b) => Number(b.ativa) - Number(a.ativa) || a.ordem - b.ordem || a.id - b.id);
-  const descDias = (a) => a.tipo === 'mensal' ? `Meta: ${a.meta_qtd ?? 'por líder'}${a.meta_ate_dia ? ` até o dia ${a.meta_ate_dia}` : ''}` : a.tipo === 'diaria' ? 'Todos os dias' : a.dias_semana.map((d) => DIAS_CURTO[d]).join(', ') + (a.tipo === 'quinzenal' ? ` · a cada 15 dias (ref. ${fmtData(a.data_referencia)})` : '');
+  const descDias = (a) => a.tipo === 'mensal' ? `Meta: ${a.meta_qtd ?? 'por pessoa'}${a.meta_ate_dia ? ` até o dia ${a.meta_ate_dia}` : ''}` : a.tipo === 'diaria' ? 'Todos os dias' : a.dias_semana.map((d) => DIAS_CURTO[d]).join(', ') + (a.tipo === 'quinzenal' ? ` · a cada 15 dias (ref. ${fmtData(a.data_referencia)})` : '');
   corpo.innerHTML = `
     <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px">
-      <div class="abas" style="margin:0">${filtros.map(([k, r]) => `<button data-dia="${k}" class="${String(stAdm.dia) === String(k) ? 'ativo' : ''}">${r}</button>`).join('')}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><div class="abas" style="margin:0">${filtros.map(([k, r]) => `<button data-dia="${k}" class="${String(stAdm.dia) === String(k) ? 'ativo' : ''}">${r}</button>`).join('')}</div>
+        <div class="chave" style="align-self:center">${[['todos', 'Todos'], ['lider', 'Líder'], ['controller', 'Controller']].map(([k, r]) => `<button data-pub="${k}" class="${stAdm.pub === k ? 'ativo' : ''}">${r}</button>`).join('')}</div></div>
       <button class="btn btn-primario" id="a-nova">${ic('mais')} Nova atividade</button></div>
     <div class="small muted" style="margin-bottom:8px">${lista.filter((a) => a.ativa).length} ativa(s) · desativar encerra a atividade a partir de hoje sem apagar o histórico</div>
     <div class="card lista-ativ" style="padding:0">${lista.length ? lista.map((a, i) => `<div class="linha ${a.ativa ? '' : 'inativa'}">
       <div class="o">${i + 1}</div>
-      <div class="t"><b>${esc(a.titulo)} ${a.horario ? `<span class="chip">${esc(a.horario)}</span>` : ''} ${a.evidencia_obrigatoria ? `<span class="chip ouro">${ic('clipe')}evidência</span>` : ''}</b><span>${esc(TIPO_ROT[a.tipo])} · ${esc(descDias(a))} — ${esc(a.descricao || '')}</span></div>
+      <div class="t"><b>${esc(a.titulo)} <span class="chip ${a.publico === 'lider' ? '' : 'ouro'}">${{ lider: 'líder', controller: 'controller', ambos: 'líder e controller' }[a.publico] || 'líder'}</span> ${a.horario ? `<span class="chip">${esc(a.horario)}</span>` : ''} ${a.evidencia_obrigatoria ? `<span class="chip ouro">${ic('clipe')}evidência</span>` : ''}</b><span>${esc(TIPO_ROT[a.tipo])} · ${esc(descDias(a))} — ${esc(a.descricao || '')}</span></div>
       <label class="toggle" title="${a.ativa ? 'Ativa' : 'Inativa'}"><input type="checkbox" data-ativa="${a.id}" ${a.ativa ? 'checked' : ''}><span></span></label>
       <button class="icone-btn" data-editar="${a.id}" title="Editar">${ic('editar')}</button></div>`).join('') : vazio('Nenhuma atividade neste filtro.', 'lista')}</div>`;
   corpo.querySelectorAll('[data-dia]').forEach((b) => b.onclick = () => { stAdm.dia = /^\d$/.test(b.dataset.dia) ? Number(b.dataset.dia) : b.dataset.dia; admAtividades(corpo, recarregar); });
+  corpo.querySelectorAll('[data-pub]').forEach((b) => b.onclick = () => { stAdm.pub = b.dataset.pub; admAtividades(corpo, recarregar); });
   corpo.querySelector('#a-nova').onclick = () => modalAtividade(null, recarregar);
   corpo.querySelectorAll('[data-editar]').forEach((b) => b.onclick = () => modalAtividade(App.atividades.find((a) => a.id === Number(b.dataset.editar)), recarregar));
   corpo.querySelectorAll('[data-ativa]').forEach((t) => t.onchange = async () => {
@@ -187,16 +241,17 @@ function admAtividades(corpo, recarregar) {
 
 function modalAtividade(a, recarregar) {
   const nova = !a;
-  a = a || { tipo: 'semanal', dias_semana: typeof stAdm.dia === 'number' ? [stAdm.dia] : [], evidencia_obrigatoria: false, ordem: 30, ativa: true, vigencia_inicio: hojeSP() };
+  a = a || { tipo: 'semanal', dias_semana: typeof stAdm.dia === 'number' ? [stAdm.dia] : [], evidencia_obrigatoria: false, ordem: 30, ativa: true, vigencia_inicio: hojeSP(), publico: stAdm.pub === 'controller' ? 'controller' : 'lider' };
   const m = abrirModal({
     titulo: nova ? 'Nova atividade' : 'Editar atividade',
     corpo: `<div class="campo"><label>Título</label><input class="input" id="a-tit" value="${esc(a.titulo || '')}"></div>
-      <div class="campo"><label>Descrição (o que o líder deve fazer)</label><textarea class="input" id="a-desc">${esc(a.descricao || '')}</textarea></div>
+      <div class="campo"><label>Descrição (o que deve ser feito)</label><textarea class="input" id="a-desc">${esc(a.descricao || '')}</textarea></div>
+      <div class="campo"><label>Vale para</label><select class="input" id="a-pub">${[['lider', 'Líder'], ['controller', 'Controller'], ['ambos', 'Líder e controller']].map(([k, r]) => `<option value="${k}" ${(a.publico || 'lider') === k ? 'selected' : ''}>${r}</option>`).join('')}</select></div>
       <div class="linha-campos"><div class="campo"><label>Tipo</label><select class="input" id="a-tipo">${Object.entries(TIPO_ROT).map(([k, v]) => `<option value="${k}" ${a.tipo === k ? 'selected' : ''}>${k === 'mensal' ? 'Meta do mês' : v}</option>`).join('')}</select></div>
         <div class="campo"><label>Horário (opcional)</label><input class="input" id="a-hor" value="${esc(a.horario || '')}" placeholder="08h00 às 08h15"></div></div>
       <div class="campo" id="a-bloco-dias"><label>Dias da semana</label><div class="dias-check">${[1, 2, 3, 4, 5].map((d) => `<label><input type="checkbox" value="${d}" ${a.dias_semana.includes(d) ? 'checked' : ''}>${DIAS_CURTO[d]}</label>`).join('')}</div></div>
       <div class="campo" id="a-bloco-quinz"><label>Data de uma ocorrência (as próximas são calculadas a cada 14 dias)</label><input type="date" class="input" id="a-ref" value="${a.data_referencia || ''}"></div>
-      <div class="linha-campos" id="a-bloco-meta"><div class="campo"><label>Quantidade no mês (vazio = definir por líder)</label><input type="number" min="0" class="input" id="a-meta" value="${a.meta_qtd ?? ''}"></div>
+      <div class="linha-campos" id="a-bloco-meta"><div class="campo"><label>Quantidade no mês (vazio = definir por pessoa)</label><input type="number" min="0" class="input" id="a-meta" value="${a.meta_qtd ?? ''}"></div>
         <div class="campo"><label>Prazo: até o dia (opcional)</label><input type="number" min="1" max="31" class="input" id="a-atedia" value="${a.meta_ate_dia ?? ''}"></div></div>
       <div class="linha-campos"><div class="campo"><label>Ordem na lista</label><input type="number" class="input" id="a-ordem" value="${a.ordem}"></div>
         <div class="campo"><label>Vale a partir de</label><input type="date" class="input" id="a-vig" value="${a.vigencia_inicio}"></div></div>
@@ -221,6 +276,7 @@ function modalAtividade(a, recarregar) {
       meta_qtd: t === 'mensal' ? num('#a-meta') : null, meta_ate_dia: t === 'mensal' ? num('#a-atedia') : null,
       ordem: num('#a-ordem') ?? 100, vigencia_inicio: m.querySelector('#a-vig').value || hojeSP(),
       evidencia_obrigatoria: m.querySelector('#a-evid').checked,
+      publico: m.querySelector('#a-pub').value,
     };
     if (!reg.titulo) return toast('Informe o título.', 'erro');
     if (t !== 'mensal' && !reg.dias_semana.length) return toast('Marque pelo menos um dia da semana.', 'erro');
@@ -246,9 +302,10 @@ async function admMetas(corpo) {
   const { data: ov, error } = await sb.from('rotina_metas_usuario').select('*');
   if (error) throw error;
   const val = (u, a) => ov.find((o) => o.usuario_id === u && o.atividade_id === a)?.meta_qtd ?? '';
-  corpo.innerHTML = `<div class="alerta info" style="margin:0 0 14px">${ic('info')}<div>Deixe vazio para usar a meta padrão (mostrada em cinza). Use para metas que dependem do líder, como <b>Feedback individual = 50% do time</b>.</div></div>
-    <div class="tabela-wrap"><table class="tabela"><thead><tr><th>Líder</th>${metas.map((a) => `<th class="c">${esc(a.titulo)}</th>`).join('')}</tr></thead><tbody>
-    ${lideres.map((u) => `<tr><td class="nowrap"><b>${esc(u.nome)}</b><div class="small muted">${esc(u.base || u.regional || '')}</div></td>${metas.map((a) => `<td class="c"><input type="number" min="0" class="input" style="width:76px;text-align:center" data-u="${u.id}" data-a="${a.id}" value="${val(u.id, a.id)}" placeholder="${a.meta_qtd ?? '?'}"></td>`).join('')}</tr>`).join('')}
+  corpo.innerHTML = `<div class="alerta info" style="margin:0 0 14px">${ic('info')}<div>Deixe vazio para usar a meta padrão (mostrada em cinza). Use para metas que dependem da pessoa, como <b>Feedback individual = 50% do time</b>. “—” = a meta não vale para aquele perfil.</div></div>
+    <div class="tabela-wrap"><table class="tabela"><thead><tr><th>Pessoa</th>${metas.map((a) => `<th class="c">${esc(a.titulo)}</th>`).join('')}</tr></thead><tbody>
+    ${lideres.map((u) => `<tr><td class="nowrap"><b>${esc(u.nome)}</b><div class="small muted">${esc(PERFIL_ROT[u.perfil] || '')} · ${esc(u.base || u.regional || '')}</div></td>${metas.map((a) => (a.publico === 'ambos' || a.publico === (u.perfil === 'controller' ? 'controller' : 'lider'))
+      ? `<td class="c"><input type="number" min="0" class="input" style="width:76px;text-align:center" data-u="${u.id}" data-a="${a.id}" value="${val(u.id, a.id)}" placeholder="${a.meta_qtd ?? '?'}"></td>` : '<td class="c muted">—</td>').join('')}</tr>`).join('')}
     </tbody></table></div>
     <div style="display:flex;justify-content:flex-end;margin-top:12px"><button class="btn btn-primario" id="mt-ok">${ic('check')} Salvar metas</button></div>`;
   corpo.querySelector('#mt-ok').onclick = async () => {

@@ -24,7 +24,7 @@ Paginas.rotina = async (alvo) => {
   const lideres = lideresVisiveis();
   if (!stRot.usuario || !lideres.some((u) => u.id === stRot.usuario)) stRot.usuario = App.eu.segue_rotina ? App.eu.id : lideres[0]?.id;
   if (!stRot.data || stRot.data > hoje) stRot.data = hoje;
-  if (!stRot.usuario) { alvo.innerHTML = `<div class="card">${vazio('Nenhum líder com rotina cadastrado.', 'usuarios')}</div>`; return; }
+  if (!stRot.usuario) { alvo.innerHTML = `<div class="card">${vazio('Nenhuma pessoa com rotina cadastrada.', 'usuarios')}</div>`; return; }
 
   const pessoa = () => usuarioPorId(stRot.usuario);
   const ehMinha = () => stRot.usuario === App.eu.id;
@@ -32,8 +32,8 @@ Paginas.rotina = async (alvo) => {
   const metaEditavel = (dataIso) => ehAdmin() || (ehMinha() && inicioMes(dataIso || hoje) === inicioMes(hoje));
 
   alvo.innerHTML = `<div class="rotina-col">
-    <div class="pagina-cab"><div><h1>${ehMinha() ? 'Minha Rotina' : 'Rotina do líder'}</h1><p>Registre o cumprimento das atividades do dia</p></div></div>
-    ${ehGestor() ? `<div class="card"><div class="campo"><label>Líder</label><select class="input" id="r-lider">${lideres.map((u) => `<option value="${u.id}" ${u.id === stRot.usuario ? 'selected' : ''}>${esc(u.nome)}${u.base ? ' · ' + esc(u.base) : u.regional ? ' · ' + esc(u.regional) : ''}</option>`).join('')}</select></div></div>` : ''}
+    <div class="pagina-cab"><div><h1>${ehMinha() ? 'Minha Rotina' : `Rotina de ${esc(pessoa()?.nome || '')}`}</h1><p>Registre o cumprimento das atividades do dia</p></div></div>
+    ${veOutros() ? `<div class="card"><div class="campo"><label>Pessoa</label><select class="input" id="r-lider">${lideres.map((u) => `<option value="${u.id}" ${u.id === stRot.usuario ? 'selected' : ''}>${esc(u.nome)} · ${esc(PERFIL_ROT[u.perfil] || u.perfil)}${u.base ? ' · ' + esc(u.base) : u.regional ? ' · ' + esc(u.regional) : ''}</option>`).join('')}</select></div></div>` : ''}
     <div class="card"><div class="navdata">
       <button class="icone-btn" id="r-ant" title="Dia útil anterior">${ic('esq')}</button>
       <div class="centro"><input type="date" class="input" id="r-data" value="${stRot.data}" max="${hoje}" style="width:auto"><span class="dia-nome" id="r-dia"></span><span id="r-estado"></span></div>
@@ -53,7 +53,7 @@ Paginas.rotina = async (alvo) => {
 
   // estado de edição por atividade (antes de salvar)
   let rascunho = {};
-  let itens = []; let evidPorReg = {}; let urls = {};
+  let itens = []; let evidPorReg = {}; let urls = {}; let regInfo = {};
 
   async function carregar() {
     alvo.querySelector('#r-dia').textContent = DIAS[diaSemana(stRot.data)];
@@ -65,7 +65,12 @@ Paginas.rotina = async (alvo) => {
     const rows = (await previsto(stRot.data, stRot.data)).filter((r) => r.usuario_id === stRot.usuario);
     itens = rows.sort((a, b) => a.ordem - b.ordem || a.atividade_id - b.atividade_id);
     const regIds = itens.map((r) => r.registro_id).filter(Boolean);
-    evidPorReg = {};
+    evidPorReg = {}; regInfo = {};
+    const comCorrecao = itens.filter((r) => r.auditoria === 'rejeitado' || r.correcao_status).map((r) => r.registro_id);
+    if (comCorrecao.length) {
+      const { data } = await sb.from('rotina_registros').select('id,auditado_por,auditado_em,correcao_status,correcao_texto,correcao_em,correcao_resposta,correcao_decidido_por,correcao_decidido_em').in('id', comCorrecao);
+      (data || []).forEach((x) => { regInfo[x.id] = x; });
+    }
     if (regIds.length) {
       const { data, error } = await sb.from('rotina_evidencias').select('*').in('registro_id', regIds).order('id');
       if (error) throw error;
@@ -84,7 +89,10 @@ Paginas.rotina = async (alvo) => {
   async function motivoSemAtividades() {
     if (!ehUtil(stRot.data)) return vazio('Fim de semana: não há rotina prevista.', 'cal');
     const p = pessoa();
-    if (p && stRot.data < p.inicio_rotina) return vazio(`A rotina deste líder começa em ${fmtData(p.inicio_rotina)}.`, 'cal');
+    if (p && stRot.data < p.inicio_rotina) return vazio(`A rotina desta pessoa começa em ${fmtData(p.inicio_rotina)}.`, 'cal');
+    const publico = p?.perfil === 'controller' ? 'controller' : 'lider';
+    if (!App.atividades.some((a) => a.ativa && a.tipo !== 'mensal' && (a.publico === 'ambos' || (a.publico || 'lider') === publico)))
+      return vazio(publico === 'controller' ? 'Nenhuma atividade cadastrada para controllers ainda. Nada conta na aderência enquanto isso.' : 'Nenhuma atividade cadastrada ainda.', 'cal');
     const ehFer = await sb.rpc('portal_eh_feriado', { p_data: stRot.data, p_base: p?.base || null });
     if (ehFer.data === true) {
       const fer = await sb.from('feriado').select('nome').eq('data', stRot.data);
@@ -130,7 +138,7 @@ Paginas.rotina = async (alvo) => {
       </div>
       <div class="ativ-corpo">
         ${r.descricao ? `<div class="descricao">${esc(r.descricao)}</div>` : ''}
-        ${r.auditoria === 'rejeitado' ? `<div class="aviso-rej"><b>Rejeitado na auditoria:</b> ${esc(r.auditoria_motivo || '')}</div>` : ''}
+        ${blocoCorrecao({ ...r, ...(regInfo[r.registro_id] || {}) }, ehMinha(), 'registro', r.registro_id)}
         <div class="status-btns">${STATUS_BTN.map((b) => `<button data-st="${b.st}" class="${status === b.st ? 'sel' : ''}" ${ed ? '' : 'disabled'}>${ic(b.ic)}${b.rot}</button>`).join('')}</div>
         ${ed ? `<textarea class="input" data-obs placeholder="Observações (opcional)">${esc(obs)}</textarea>` : obs ? `<div class="descricao" style="background:#fff;border:1px solid var(--border)"><b>Observação:</b> ${esc(obs)}</div>` : ''}
         <div class="evid-box">
@@ -186,6 +194,8 @@ Paginas.rotina = async (alvo) => {
       });
       const bs = card.querySelector('[data-salvar]');
       if (bs) bs.onclick = () => salvar(item, bs);
+      const bc = card.querySelector('[data-corrigir]');
+      if (bc) bc.onclick = () => modalCorrecao('registro', item.registro_id, stRot.usuario, stRot.data, item.titulo, () => { stRot.abertas.add(aid); carregar(); });
     });
   }
 
@@ -255,12 +265,18 @@ Paginas.rotina = async (alvo) => {
           <div class="mc-rodape"><span>${m.meta == null ? 'Meta ainda não definida pelo administrador' : m.meta_ate_dia ? `Prazo: até o dia ${m.meta_ate_dia}${atrasada ? ' · <b style="color:#B3352E">fora do prazo</b>' : ''}` : 'No mês'}</span>
             ${pode ? `<button class="btn btn-peq" data-lancar="${m.atividade_id}">${ic('mais')} Registrar</button>` : ''}</div>
           ${ls.length ? `<div class="lanc-lista">${ls.map((l) => `<div class="lanc">
-              <div><b>${fmtDataCurta(l.data)}</b> ${esc(l.descricao || '')} ${l.auditoria === 'rejeitado' ? `<span class="selo s-rejeitado" title="${esc(l.auditoria_motivo || '')}">Rejeitado</span>` : (evMap[l.id] || []).length ? '' : m.evidencia_obrigatoria ? selo('sem_evidencia') : ''}</div>
+              <div><b>${fmtDataCurta(l.data)}</b> ${esc(l.descricao || '')} ${l.auditoria === 'rejeitado' ? `<span class="selo s-rejeitado" title="${esc(l.auditoria_motivo || '')}">Rejeitado</span>` : (evMap[l.id] || []).length ? '' : m.evidencia_obrigatoria ? selo('sem_evidencia') : ''}
+                ${l.auditoria === 'rejeitado' || l.correcao_status ? blocoCorrecao(l, ehMinha(), 'lancamento', l.id) : ''}</div>
               <div class="lanc-thumbs">${(evMap[l.id] || []).map((e) => thumbHTML(e, urlsM[e.caminho])).join('')}
                 ${pode ? `<button class="icone-btn" data-apagar-lanc="${l.id}" title="Apagar lançamento">${ic('lixo')}</button>` : ''}</div></div>`).join('')}</div>` : ''}
         </div>`;
       }).join('')}</div>`;
     metasEl.querySelectorAll('[data-lancar]').forEach((b) => b.onclick = () => modalLancamento(minhas.find((m) => m.atividade_id === Number(b.dataset.lancar))));
+    metasEl.querySelectorAll('[data-corrigir]').forEach((b) => b.onclick = () => {
+      const l = lancs.find((x) => x.id === Number(b.dataset.corrigir));
+      const meta = minhas.find((m) => m.atividade_id === l.atividade_id);
+      modalCorrecao('lancamento', l.id, stRot.usuario, l.data, meta?.titulo || '', carregarMetas);
+    });
     metasEl.querySelectorAll('[data-ver-evid]').forEach((t) => t.onclick = () => { const ev = todasEv.find((x) => x.id === Number(t.dataset.verEvid)); if (ev) linksAssinados([ev.caminho]).then((mm) => verEvidencia(ev, mm[ev.caminho])); });
     metasEl.querySelectorAll('[data-apagar-lanc]').forEach((b) => b.onclick = async () => {
       if (!(await confirmar('Apagar este lançamento e os arquivos dele?', { ok: 'Apagar', perigo: true }))) return;
@@ -309,3 +325,58 @@ Paginas.rotina = async (alvo) => {
 
   await carregar();
 };
+
+/* ---------- Corrigir apontamento (depois de uma rejeição) ---------- */
+const PRAZO_CORRECAO_MS = 3 * 24 * 3600 * 1000;
+function prazoCorrecao(x) { return x.auditado_em ? new Date(new Date(x.auditado_em).getTime() + PRAZO_CORRECAO_MS) : null; }
+function quemNome(email) {
+  const u = App.usuarios.find((p) => p.email === email); if (u) return u.nome;
+  return (email || '').split('@')[0].split(/[._-]+/).filter(Boolean).map((x) => x[0].toUpperCase() + x.slice(1)).join(' ');
+}
+// quadro da rejeição e da correção, usado na Minha Rotina, nas metas e na Auditoria
+function blocoCorrecao(x, ehDono, tipo, id) {
+  if (x.auditoria !== 'rejeitado' && !x.correcao_status) return '';
+  const partes = [];
+  if (x.auditoria === 'rejeitado' || x.correcao_status) {
+    partes.push(`<div class="aviso-rej" style="margin-bottom:0"><b>Rejeitado na auditoria:</b> ${esc(x.auditoria_motivo || '')}${x.auditado_por ? ` <span class="small">· ${esc(quemNome(x.auditado_por))}${x.auditado_em ? ' em ' + fmtDataHora(x.auditado_em) : ''}</span>` : ''}</div>`);
+  }
+  if (x.correcao_status === 'pendente') {
+    partes.push(`<div class="corr-box"><b>Correção em análise.</b> ${esc(x.correcao_texto || '')}<div class="small muted">Pedida em ${fmtDataHora(x.correcao_em)}. Continua contando como rejeitado até a decisão.</div></div>`);
+  } else if (x.correcao_status === 'aceita') {
+    partes.push(`<div class="corr-box aceita"><b>Correção aceita</b> por ${esc(quemNome(x.correcao_decidido_por))} em ${fmtDataHora(x.correcao_decidido_em)}. ${x.correcao_texto ? `<div class="small">Explicação: ${esc(x.correcao_texto)}</div>` : ''}</div>`);
+  } else if (x.correcao_status === 'mantida') {
+    partes.push(`<div class="corr-box mantida"><b>Rejeição mantida</b> por ${esc(quemNome(x.correcao_decidido_por))}: ${esc(x.correcao_resposta || '')}<div class="small">Explicação enviada: ${esc(x.correcao_texto || '')}</div></div>`);
+  } else if (x.auditoria === 'rejeitado' && ehDono) {
+    const prazo = prazoCorrecao(x);
+    if (prazo && prazo > new Date()) {
+      partes.push(`<div class="corr-box" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><span>Não concorda? Explique e, se quiser, anexe outra foto. Prazo: até ${fmtDataHora(prazo.toISOString())}.</span><button class="btn btn-peq" data-corrigir="${id}">${ic('lapis')} Corrigir apontamento</button></div>`);
+    } else partes.push('<div class="small muted mt-s">O prazo de 3 dias para corrigir este apontamento terminou.</div>');
+  }
+  return `<div style="margin:8px 0 10px">${partes.join('')}</div>`;
+}
+function modalCorrecao(tipo, id, usuarioId, dataIso, titulo, depois) {
+  const novos = [];
+  const m = abrirModal({
+    titulo: 'Corrigir apontamento',
+    corpo: `<div class="small muted" style="margin-bottom:12px">${esc(titulo)} · ${fmtData(dataIso)}. Quem rejeitou recebe o pedido e decide: aceitar (volta a contar como cumprido) ou manter a rejeição. Só dá para pedir uma vez.</div>
+      <div class="campo"><label>Explicação</label><textarea class="input" id="co-texto" placeholder="Ex.: a foto da conferência está no segundo anexo"></textarea></div>
+      <div class="evid-box"><div class="evid-topo"><div class="rot">${ic('clipe')} Nova evidência (opcional)</div><div style="display:flex;gap:6px">${botoesAnexo('corr')}</div></div><div class="evid-lista" id="co-thumbs"></div></div>`,
+    rodape: '<button class="btn" data-fechar>Cancelar</button><button class="btn btn-primario" id="co-ok">Enviar correção</button>',
+  });
+  const desenha = () => {
+    m.querySelector('#co-thumbs').innerHTML = thumbsNovos(novos, 'corr');
+    m.querySelectorAll('[data-tirar-novo]').forEach((b) => b.onclick = () => { novos.splice(Number(b.dataset.tirarNovo.split(':')[1]), 1); desenha(); });
+  };
+  m.querySelectorAll('[data-anexo]').forEach((inp) => inp.onchange = () => { novos.push(...[...inp.files].slice(0, MAX_ARQ - novos.length)); inp.value = ''; desenha(); });
+  m.querySelector('#co-ok').onclick = async (e) => {
+    const texto = m.querySelector('#co-texto').value.trim();
+    if (!texto) return toast('Explique a correção.', 'erro');
+    e.target.disabled = true; e.target.innerHTML = '<span class="spinner pequeno"></span> Enviando...';
+    try {
+      if (novos.length) await enviarArquivos(novos, usuarioId, dataIso, tipo === 'registro' ? { registro_id: id } : { lancamento_id: id });
+      const { error } = await sb.rpc('rotina_corrigir', { p_tipo: tipo, p_id: id, p_texto: texto });
+      if (error) throw error;
+      fecharModal(); toast('Correção enviada. Quem rejeitou vai decidir.', 'ok'); depois?.();
+    } catch (err) { toast(erroMsg(err), 'erro'); e.target.disabled = false; e.target.textContent = 'Enviar correção'; }
+  };
+}

@@ -32,7 +32,7 @@ function gaugeHTML(v) {
 
 Paginas.dashboard = async (alvo) => {
   const st = stDash;
-  if (!ehGestor()) st.lider = '';
+  if (!veOutros()) st.lider = '';
   alvo.innerHTML = `
     <div class="pagina-cab"><div><h1>Dashboard</h1><p>Disciplina operacional e aderência à rotina</p></div><div id="d-badge"></div></div>
     <div class="card"><div class="filtros" id="d-filtros"></div></div>
@@ -87,11 +87,11 @@ Paginas.dashboard = async (alvo) => {
 
       <div class="grade g2 mt">
         <div class="card"><div class="card-tit">Evolução diária da aderência</div><div class="card-sub">Dias úteis já fechados</div><div class="graf"><canvas id="g-evol"></canvas></div></div>
-        <div class="card"><div class="card-tit">Mapa líder × dia</div><div class="card-sub">Aderência de cada líder em cada dia (passe o mouse para detalhes)</div><div class="heat-wrap" id="d-heat"></div></div>
+        <div class="card"><div class="card-tit">Mapa ${rotuloPessoa(st).toLowerCase()} × dia</div><div class="card-sub">Aderência de cada pessoa em cada dia (passe o mouse para detalhes)</div><div class="heat-wrap" id="d-heat"></div></div>
       </div>
 
       <div class="grade g2 mt">
-        <div class="card"><div class="card-tit">${umLider ? 'Aderência por atividade' : 'Ranking de líderes'}</div><div class="card-sub">${umLider ? 'As 10 com menor aderência' : 'Aderência no período'}</div><div class="hbars" id="d-rank"></div></div>
+        <div class="card"><div class="card-tit">${umLider ? 'Aderência por atividade' : `Ranking · ${{ lideres: 'líderes', controllers: 'controllers', todos: 'todos', eu: 'todos' }[visaoAtual(st)]}`}</div><div class="card-sub">${umLider ? 'As 10 com menor aderência' : 'Aderência no período'}</div><div class="hbars" id="d-rank"></div></div>
         <div class="card"><div class="card-tit">Atividades que mais deixam de ser feitas</div><div class="card-sub">Quantidade de vezes não cumpridas no período</div><div class="hbars" id="d-pareto"></div></div>
       </div>
 
@@ -145,7 +145,7 @@ Paginas.dashboard = async (alvo) => {
 
     // Mapa líder × dia (até os últimos 23 dias úteis)
     const diasHeat = diasUteis(st.de, st.ate).slice(-23);
-    corpo.querySelector('#d-heat').innerHTML = pessoas.length ? `<table class="heat"><thead><tr><th class="nome">Líder</th>${diasHeat.map((d) => `<th title="${DIAS[diaSemana(d)]}">${DIAS_CURTO[diaSemana(d)]}<br>${fmtDataCurta(d)}</th>`).join('')}</tr></thead><tbody>
+    corpo.querySelector('#d-heat').innerHTML = pessoas.length ? `<table class="heat"><thead><tr><th class="nome">${rotuloPessoa(st)}</th>${diasHeat.map((d) => `<th title="${DIAS[diaSemana(d)]}">${DIAS_CURTO[diaSemana(d)]}<br>${fmtDataCurta(d)}</th>`).join('')}</tr></thead><tbody>
       ${pessoas.map((p) => `<tr><th class="nome">${esc(p.nome)}</th>${diasHeat.map((d) => {
         const rr = rows.filter((r) => r.usuario_id === p.usuario_id && r.data === d);
         const s = resumo(rr);
@@ -153,7 +153,7 @@ Paginas.dashboard = async (alvo) => {
         if (d === hoje) return `<td class="h-aberto" title="Dia em andamento: ${s.concluidas} de ${rr.length} concluídas até agora">hoje</td>`;
         if (s.aderencia == null) return '<td class="h-aberto" title="Só atividades N/A">N/A</td>';
         return `<td class="h-${faixa(s.aderencia)}" title="${esc(p.nome)} · ${fmtData(d)}: ${s.okBase} de ${s.base} concluídas${s.abertas ? ` (${s.abertas} em aberto)` : ''}">${Math.round(s.aderencia)}%</td>`;
-      }).join('')}</tr>`).join('')}</tbody></table>${dias.length > 23 ? '<div class="small muted mt-s">Mostrando os últimos 23 dias úteis do período.</div>' : ''}` : vazio('Sem líderes no filtro.');
+      }).join('')}</tr>`).join('')}</tbody></table>${dias.length > 23 ? '<div class="small muted mt-s">Mostrando os últimos 23 dias úteis do período.</div>' : ''}` : vazio('Ninguém no filtro.');
 
     // Ranking (ou aderência por atividade quando é um líder só)
     const rank = umLider
@@ -183,7 +183,7 @@ Paginas.dashboard = async (alvo) => {
     const titulosMeta = [...new Map(mts.map((m) => [m.atividade_id, m.titulo])).entries()];
     const pessoasMeta = [...new Map(mts.map((m) => [m.usuario_id, m])).values()];
     const diaHoje = Number(hoje.slice(8, 10)); const mesAtual = inicioMes(hoje) === inicioMes(st.ate);
-    metasEl.innerHTML = mts.length ? `<div class="tabela-wrap"><table class="tabela"><thead><tr><th>Líder</th>${titulosMeta.map(([, t]) => `<th class="c">${esc(t)}</th>`).join('')}</tr></thead><tbody>
+    metasEl.innerHTML = mts.length ? `<div class="tabela-wrap"><table class="tabela"><thead><tr><th>${rotuloPessoa(st)}</th>${titulosMeta.map(([, t]) => `<th class="c">${esc(t)}</th>`).join('')}</tr></thead><tbody>
       ${pessoasMeta.map((p) => `<tr><td class="nowrap"><b>${esc(p.nome)}</b><div class="small muted">${esc(p.base || p.regional || '')}</div></td>${titulosMeta.map(([aid]) => {
         const m = mts.find((x) => x.usuario_id === p.usuario_id && x.atividade_id === aid);
         if (!m) return '<td></td>';
