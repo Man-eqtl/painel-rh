@@ -259,7 +259,7 @@ async function pesLista(corpo, unidades, recarregar) {
   const desenhar = () => {
     const b = stPes.busca.trim().toLowerCase();
     const lista = data.filter((p) => (!b || `${p.nome} ${p.email}`.toLowerCase().includes(b))
-      && (!stPes.filtro || (stPes.filtro === 'bh' && rotBH(p)) || (stPes.filtro === 'rot' && rotRot(p)) || (stPes.filtro === 'sem' && !rotBH(p) && !rotRot(p)) || (stPes.filtro === 'nunca' && p.tem_login && !p.ultimo_acesso)));
+      && ((!stPes.filtro && (rotBH(p) || rotRot(p))) || stPes.filtro === 'todos' || (stPes.filtro === 'bh' && rotBH(p)) || (stPes.filtro === 'rot' && rotRot(p)) || (stPes.filtro === 'sem' && !rotBH(p) && !rotRot(p)) || (stPes.filtro === 'nunca' && p.tem_login && !p.ultimo_acesso)));
     corpo.querySelector('#ps-tab').innerHTML = lista.length ? `<div class="tabela-wrap"><table class="tabela"><thead><tr><th>Nome</th><th>Banco de Horas</th><th>Rotina</th><th>Último acesso</th><th></th></tr></thead><tbody>
       ${lista.map((p) => `<tr class="clicavel" data-email="${esc(p.email)}">
         <td><div style="display:flex;gap:10px;align-items:center"><div class="avatar" style="width:30px;height:30px;font-size:11px;background:${rotBH(p) || rotRot(p) ? '#2B3F55' : '#B8C3CF'}">${esc(iniciais(p.nome))}</div><div><b>${esc(p.nome)}</b><div class="small muted">${esc(p.email)}</div></div></div></td>
@@ -273,7 +273,7 @@ async function pesLista(corpo, unidades, recarregar) {
   corpo.innerHTML = `<div class="card" style="margin-bottom:14px"><div class="filtros">
       <div class="campo largo"><label>Buscar</label><input class="input" id="ps-busca" placeholder="Nome ou e-mail" value="${esc(stPes.busca)}"></div>
       <div class="campo"><label>Mostrar</label><select class="input" id="ps-filtro">
-        ${[['', 'Todos'], ['bh', 'Com Banco de Horas'], ['rot', 'Com Rotina'], ['nunca', 'Nunca entraram'], ['sem', 'Sem acesso']].map(([k, r]) => `<option value="${k}" ${stPes.filtro === k ? 'selected' : ''}>${r}</option>`).join('')}</select></div>
+        ${[['', 'Com acesso'], ['bh', 'Com Banco de Horas'], ['rot', 'Com Rotina'], ['nunca', 'Nunca entraram'], ['sem', 'Acesso removido'], ['todos', 'Todos']].map(([k, r]) => `<option value="${k}" ${stPes.filtro === k ? 'selected' : ''}>${r}</option>`).join('')}</select></div>
       <div class="acoes-filtro small muted" style="align-self:center">${data.length} pessoa(s)</div></div></div>
     <div id="ps-tab"></div>`;
   let t; corpo.querySelector('#ps-busca').oninput = (e) => { clearTimeout(t); t = setTimeout(() => { stPes.busca = e.target.value; desenhar(); }, 200); };
@@ -283,6 +283,7 @@ async function pesLista(corpo, unidades, recarregar) {
 
 // Cadastro de uma pessoa nos dois sistemas. p = linha de portal_listar_pessoas, ou null (nova)
 // pedido = pedido de acesso sendo aprovado (opcional)
+const temAlgum = (p) => !!p && (p.bh_ativo || p.rot_ativo);
 function modalPessoa(p, unidades, recarregar, pedido = null) {
   const nova = !p;
   const h = hojeSP();
@@ -327,8 +328,10 @@ function modalPessoa(p, unidades, recarregar, pedido = null) {
         <div class="card-sub">Liga o login às horas da pessoa: ela vê o próprio saldo e pede folga, e a folga aprovada vira ausência na Rotina.${sugerido ? ' <b>Sugerido pelo nome: confira.</b>' : ''}</div>
         <div class="linha-campos"><div class="campo"><label>Buscar</label><input class="input" id="pp-colab-busca" placeholder="Nome ou matrícula"></div>
           <div class="campo"><label>Pessoa no BH</label><select class="input" id="pp-colab"></select></div></div></div>
-      <div class="small muted mt">Sem acesso nos dois sistemas, o login fica bloqueado (o histórico é mantido).</div>`,
-    rodape: `${p?.tem_login ? `<button class="btn" id="pp-senha" style="margin-right:auto" title="Para quem esqueceu a senha">${ic('chave')} Gerar senha provisória</button>` : ''}
+      <div class="small muted mt"><b>Remover acesso</b> bloqueia o login e guarda o histórico (dá para liberar de novo). <b>Excluir</b> apaga o cadastro e o login de vez: use para e-mail cadastrado errado.</div>`,
+    rodape: `${p ? `<button class="btn btn-perigo" id="pp-excluir" title="Apaga o cadastro e o login (para e-mail cadastrado errado)">${ic('lixo')} Excluir</button>` : ''}
+      ${temAlgum(p) ? `<button class="btn" id="pp-remover" title="Tira o acesso aos dois sistemas e bloqueia o login, mantendo o histórico">${ic('x')} Remover acesso</button>` : ''}
+      ${p?.tem_login ? `<button class="btn" id="pp-senha" style="margin-right:auto" title="Para quem esqueceu a senha">${ic('chave')} Gerar senha provisória</button>` : '<span style="margin-right:auto"></span>'}
       <button class="btn" data-fechar>Cancelar</button><button class="btn btn-primario" id="pp-ok">${ic('check')} ${pedido ? 'Aprovar e liberar' : 'Salvar'}</button>`,
   });
   const reg = m.querySelector('#pp-reg'); const base = m.querySelector('#pp-base');
@@ -358,6 +361,24 @@ function modalPessoa(p, unidades, recarregar, pedido = null) {
     catch (e) { toast(erroMsg(e), 'erro'); }
   };
 
+  m.querySelector('#pp-excluir')?.addEventListener('click', async (ev) => {
+    if (p.email === App.pessoa.email) return toast('Você não pode excluir o seu próprio cadastro.', 'erro');
+    if (!(await confirmar(`Excluir <b>${esc(p.nome || p.email)}</b> (${esc(p.email)}) de vez? O cadastro e o login somem da lista. Use para e-mail cadastrado errado. Se a pessoa já tiver registros na Rotina, o painel não deixa excluir: aí use “Remover acesso”.`, { ok: 'Excluir', perigo: true }))) return;
+    ev.target.disabled = true;
+    try {
+      await chamarFuncaoAcesso({ acao: 'excluir', email: p.email });
+      fecharModal(); toast('Cadastro excluído.', 'ok'); await recarregar();
+    } catch (e) { toast(erroMsg(e), 'erro'); ev.target.disabled = false; }
+  });
+  m.querySelector('#pp-remover')?.addEventListener('click', async (ev) => {
+    if (p.email === App.pessoa.email) return toast('Você não pode remover o seu próprio acesso.', 'erro');
+    if (!(await confirmar(`Remover o acesso de <b>${esc(p.nome)}</b>? Ele deixa de entrar no painel (Banco de Horas e Rotina). O histórico dele continua guardado e dá para liberar de novo depois, abrindo o cadastro em “Mostrar: Acesso removido”.`, { ok: 'Remover acesso', perigo: true }))) return;
+    ev.target.disabled = true;
+    try {
+      await chamarFuncaoAcesso({ acao: 'salvar_pessoa', pessoa: { nome: p.nome, email: p.email, colaborador_id: null, bh: null, rotina: null } });
+      fecharModal(); toast('Acesso removido.', 'ok'); await recarregar();
+    } catch (e) { toast(erroMsg(e), 'erro'); ev.target.disabled = false; }
+  });
   m.querySelector('#pp-ok').onclick = async (ev) => {
     const bh = m.querySelector('#pp-bh').value; const rot = m.querySelector('#pp-rot').value;
     const pessoa = {
