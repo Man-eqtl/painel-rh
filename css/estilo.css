@@ -86,6 +86,22 @@ h1, h2, h3, h4 { margin: 0; color: var(--ink); }
 .nav-badge { margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--orange); color: #fff; font-size: 11px; font-weight: 700; display: inline-grid; place-items: center; }
 .abas .nav-badge { margin-left: 2px; height: 18px; min-width: 18px; }
 .nav .nav-sep { font-size: 10.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--ink-3); padding: 14px 12px 4px; }
+button.nav-sep { display: flex; align-items: center; justify-content: space-between; width: 100%; background: none; border: 0; cursor: pointer; font-family: inherit; font-weight: 600; text-align: left; border-radius: var(--radius-sm); }
+button.nav-sep:hover { color: var(--ink); }
+.nav-seta { width: 14px; height: 14px; stroke: currentColor; flex: none; transition: transform .15s; }
+button.nav-sep.fechado .nav-seta { transform: rotate(-90deg); }
+.nav-grupo { display: flex; flex-direction: column; gap: 2px; }
+.nav-grupo.fechado { display: none; }
+/* chave de visão (Eu | Controllers · Líderes | Controllers | Todos) */
+.chave { display: inline-flex; gap: 3px; background: var(--bluegray-soft); padding: 3px; border-radius: 9px; }
+.chave button { border: 0; background: none; padding: 6px 12px; border-radius: 7px; cursor: pointer; color: var(--ink-2); font: inherit; font-size: 13px; font-weight: 500; white-space: nowrap; }
+.chave button.ativo { background: var(--surface); color: var(--navy); font-weight: 600; box-shadow: var(--shadow); }
+/* correção de apontamento */
+.corr-box { margin-top: 8px; padding: 10px 12px; border-radius: var(--radius-sm); background: #F3EFFA; border: 1px solid #DCD0F0; font-size: 13px; color: var(--ink-2); }
+.corr-box b { color: var(--ink); }
+.corr-box.aceita { background: var(--ok-soft, #E6F4EC); border-color: #BFE2CC; }
+.corr-box.mantida { background: #FBEDEC; border-color: #F0CCC9; }
+.selo.s-correcao { background: #EFE8FA; color: #6A45A8; }
 .usuario-box { border-top: 1px solid var(--border); padding: 14px; }
 .usuario-box .quem { display: flex; gap: 10px; align-items: center; }
 .avatar { width: 34px; height: 34px; border-radius: 50%; background: var(--navy); color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 13px; flex: none; }
@@ -497,4 +513,31 @@ pre.json { background: var(--surface-2); border-radius: 8px; padding: 10px; font
   .bh-sq i { width: 7px; height: 7px; }
   .bh-hb { grid-template-columns: max-content 1fr; }
   .bh-hb .av { grid-column: 2; text-align: left; margin-top: -6px; }
+}
+
+/* ---------- Minhas horas (colaborador) ---------- */
+.mh-d { text-align: left; font: inherit; background: var(--surface); border: 1px solid var(--border-2); border-radius: 8px; min-height: 62px; padding: 6px 7px; cursor: pointer; display: flex; flex-direction: column; gap: 4px; transition: border-color .15s, background .15s; }
+.mh-d:hover:not(:disabled) { border-color: var(--gold); background: var(--gold-soft); }
+.mh-d:disabled { cursor: default; }
+.mh-d.we { background: var(--surface-2); color: var(--ink-3); }
+.mh-d.out { opacity: .45; }
+.mh-d.quase { background: #FCF3DF; border-color: #F0DDB0; }
+.mh-d.cheio { background: #FBE7E5; border-color: #C8352E; }
+.mh-d.tem { background: #E3ECF5; border-color: #B9CDE2; }
+.mh-d .bh-top b { font-size: 11px; color: var(--ink-2); font-weight: 600; }
+.mh-d.cheio .bh-top b { color: #C8352E; }
+.mh-f { font-size: 11.5px; font-weight: 700; color: #1A4468; }
+.mh-f.pd { color: #2F6F9F; background: repeating-linear-gradient(45deg, #DCEBF7 0 4px, #fff 4px 8px); border-radius: 4px; padding: 1px 4px; align-self: flex-start; }
+.bh-esc td.c i.pd { background: repeating-linear-gradient(45deg, #7FB8E8 0 3px, #fff 3px 6px); border: 1px solid #7FB8E8; }
+@media (max-width: 860px) { .mh-d { min-height: 54px; padding: 4px 5px; } .mh-f { font-size: 10px; } }
+.filtros .campo:has(> .chave) { width: auto; flex: none; }
+.kpis.k4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.mh-dia { font-size: 12px; color: var(--ink-2); font-weight: 600; }
+.mh-o { font-size: 11px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.mh-d.cheio .mh-o { color: #C8352E; font-weight: 700; }
+.mh-d.quase .mh-o { color: #9A6A0C; font-weight: 600; }
+@media (max-width: 860px) {
+  .kpis.k4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mh-o { font-size: 10px; }
+  .bh-cal { gap: 3px; }
 }
