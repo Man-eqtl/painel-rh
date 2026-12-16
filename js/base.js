@@ -634,7 +634,8 @@ function telaLogin(modo = 'entrar', msg = '') {
       ${esqueci ? '' : '<div style="margin-top:10px">Ainda não tem acesso? <button type="button" class="link-btn" id="pedir">Solicitar acesso</button></div>'}</div>
   </form></div>`;
   document.getElementById('troca-modo').onclick = () => telaLogin(esqueci ? 'entrar' : 'esqueci');
-  if (!esqueci) document.getElementById('pedir').onclick = () => telaLogin('solicitar');
+  // o pedido de acesso agora é feito na Central de Manutenção (a pessoa já cria a senha lá)
+  if (!esqueci) document.getElementById('pedir').onclick = () => { location.href = centralURL('#/pedir'); };
   document.getElementById('f-login').onsubmit = async (e) => {
     e.preventDefault();
     const f = e.target; const btn = f.querySelector('button[type=submit]');
