@@ -1,51 +1,7 @@
 /* =====================================================================
-   Painel de Gestão: Recursos Humanos — tela inicial, pessoas e acessos, feriados
+   Painel de Gestão: Recursos Humanos — tela inicial e feriados (pessoas e acessos ficam na Central)
    ===================================================================== */
 'use strict';
-
-/* ---------- função "rotina-acesso" no Supabase (cria login e acessos) ---------- */
-async function chamarFuncaoAcesso(corpo) {
-  const nomeFuncao = CONFIG.FUNCAO_ACESSO || 'rotina-acesso';
-  const { data, error } = await sb.functions.invoke(nomeFuncao, { body: corpo });
-  if (error) {
-    const status = error.context?.status;
-    let detalhe = '';
-    try { const j = await error.context.clone().json(); detalhe = j?.erro || j?.message || j?.msg || JSON.stringify(j); }
-    catch { try { detalhe = await error.context.text(); } catch { /* sem corpo */ } }
-    console.error('rotina-acesso', error.name, status, detalhe, error);
-    let msg;
-    if (error.name === 'FunctionsFetchError') msg = `O navegador não conseguiu chamar a função "${nomeFuncao}" (não existe neste projeto com esse endereço, quebrou ao iniciar ou foi bloqueada pela rede/CORS). Veja o teste no guia.`;
-    else if (status === 404) msg = `A função "${nomeFuncao}" não existe neste projeto do Supabase. Confira o endereço dela em Edge Functions e o FUNCAO_ACESSO em js/config.js.`;
-    else if (status === 401) msg = `A função recusou o login (401): ${detalhe || 'confira o "Verify JWT"'}. Saia e entre de novo; se continuar, veja o guia.`;
-    else if (status === 403) msg = detalhe || 'Só o administrador pode fazer isso.';
-    else if (status >= 500) msg = `A função deu erro (${status}): ${detalhe || 'veja os Logs da função no Supabase'}.`;
-    else msg = detalhe || error.message;
-    throw new Error(msg);
-  }
-  if (data?.erro) throw new Error(data.erro);
-  return data;
-}
-function mostrarAcesso(nome, email, r) {
-  const site = location.origin + location.pathname;
-  const titulo = `${NOME_PORTAL}: ${SUB_PORTAL}`;
-  const texto = r.redefinida
-    ? `Olá, ${nome}! Sua nova senha provisória do ${titulo}.\nSite: ${site}\nE-mail: ${email}\nSenha provisória: ${r.senha}\nNo próximo acesso o sistema pede para você criar a sua senha.`
-    : r.criado
-      ? `Olá, ${nome}! Seu acesso ao ${titulo} foi liberado.\nSite: ${site}\nE-mail: ${email}\nSenha provisória: ${r.senha}\nNo primeiro acesso o sistema pede para você criar a sua senha.`
-      : `Olá, ${nome}! Seu acesso ao ${titulo} foi atualizado.\nSite: ${site}\nE-mail: ${email}\nA senha continua a mesma que você já usa.`;
-  const m = abrirModal({
-    titulo: r.redefinida ? 'Nova senha provisória' : r.criado ? 'Acesso liberado' : 'Acesso atualizado',
-    corpo: `<p style="margin-top:0"><b>${esc(nome)}</b> · ${esc(email)}</p>
-      ${r.criado ? `<div class="small muted">${r.redefinida ? 'A senha anterior deixou de valer.' : 'Login criado.'} A senha abaixo só aparece agora: copie e envie para a pessoa.</div><div class="senha-box">${esc(r.senha)}</div>`
-        : `<div class="alerta info" style="margin:0 0 10px">${ic('info')}<div>A pessoa já tinha login: ela entra com a mesma senha de antes.</div></div>`}
-      <div class="campo mt"><label>Mensagem pronta para enviar (WhatsApp / Teams)</label><textarea class="input" id="msg-acesso" rows="6" readonly>${esc(texto)}</textarea></div>`,
-    rodape: `<button class="btn" data-fechar>Fechar</button><button class="btn btn-primario" id="copiar">${ic('check')} Copiar mensagem</button>`,
-  });
-  m.querySelector('#copiar').onclick = async () => {
-    try { await navigator.clipboard.writeText(texto); } catch { m.querySelector('#msg-acesso').select(); document.execCommand('copy'); }
-    toast('Mensagem copiada.', 'ok');
-  };
-}
 
 /* ---------- Tela inicial ---------- */
 function cartaoHTML({ href, externo, icone, titulo, desc, stat, statCls = '' }) {
@@ -110,8 +66,8 @@ Paginas.inicio = async (alvo) => {
   // Administração do portal
   if (ehPortalAdmin()) {
     secoes.push({ chave: 'adm', cor: COR_ADM, icone: 'usuarios', titulo: 'Administração', sub: 'Pessoas, acessos e calendário · só administrador', cs: [
-      { href: '#/pessoas', icone: 'usuarios', titulo: 'Pessoas e acessos', desc: 'Quem entra e o que vê em cada sistema' },
-      { href: '#/pessoas?pedidos', icone: 'chave', titulo: 'Pedidos de acesso', desc: 'Aprovar e criar o login com senha provisória', id: 'adm-pedidos' },
+      { href: centralURL('#/admin/pessoas'), externo: true, icone: 'usuarios', titulo: 'Pessoas e acessos', desc: 'Agora na Central de Manutenção' },
+      { href: centralURL('#/admin/pedidos'), externo: true, icone: 'chave', titulo: 'Pedidos de acesso', desc: 'Agora na Central de Manutenção', id: 'adm-pedidos' },
       { href: '#/feriados', icone: 'cal', titulo: 'Feriados', desc: 'Nacionais e locais, para os dois sistemas' },
     ] });
   }
@@ -122,7 +78,7 @@ Paginas.inicio = async (alvo) => {
   const desenhar = () => {
     alvo.querySelector('#lb-secoes').innerHTML = secoes.map((s) => secaoHTML({ ...s, cartoes: s.cs.map((c) => cartaoHTML(c)) })).join('');
     const pend = [];
-    if (pedidos) pend.push(`<a class="lb-p quente" href="#/pessoas?pedidos"><b>${pedidos}</b><div><div class="t">Pedidos de acesso</div><div class="d">Administração · aguardando você</div></div></a>`);
+    if (pedidos) pend.push(`<a class="lb-p quente" href="${centralURL('#/admin/pedidos')}" target="_blank" rel="noopener"><b>${pedidos}</b><div><div class="t">Pedidos de acesso</div><div class="d">Administração · aguardando você</div></div></a>`);
     if (rotHoje && App.eu?.segue_rotina) pend.push(`<a class="lb-p ${rotHoje.feitas < rotHoje.total ? 'quente' : ''}" href="#/rotina"><b>${rotHoje.feitas}/${rotHoje.total}</b><div><div class="t">Sua rotina de hoje</div><div class="d">${rotHoje.feitas < rotHoje.total ? 'Fecha às 23:59' : 'Tudo registrado'}</div></div></a>`);
     if (correcoes) pend.push(`<a class="lb-p quente" href="#/auditoria?correcoes"><b>${correcoes}</b><div><div class="t">Correções de apontamento</div><div class="d">Esperando a sua decisão</div></div></a>`);
     if (rotMes && rotMes.aderencia != null && ehGestor()) pend.push(`<a class="lb-p" href="#/dashboard"><b style="color:${COR_FAIXA[faixa(rotMes.aderencia)]}">${pct(rotMes.aderencia)}</b><div><div class="t">Aderência da equipe</div><div class="d">${NOME_ROTINA} · ${MESES[Number(h.slice(5, 7)) - 1].toLowerCase()}</div></div></a>`);
@@ -162,7 +118,7 @@ Paginas.inicio = async (alvo) => {
       if (R.aderencia != null) stat('rot', 'rot-mes', `${pct(R.aderencia)} no mês`, `f-${faixa(R.aderencia)}`);
     }));
   }
-  if (ehPortalAdmin()) tarefas.push(sb.from('rotina_solicitacoes').select('id', { count: 'exact', head: true }).eq('status', 'pendente').then(({ count }) => {
+  if (ehPortalAdmin()) tarefas.push(contarPedidosAcesso().then((count) => {
     pedidos = count || 0;
     if (pedidos) stat('adm', 'adm-pedidos', `${pedidos} aguardando`, 'quente');
   }));
@@ -200,23 +156,6 @@ Paginas.inicio = async (alvo) => {
 };
 
 /* ---------- Pessoas e acessos ---------- */
-const stPes = { aba: 'pessoas', busca: '', filtro: '' };
-const PERFIS_BH = [['', 'Sem acesso'], ['colaborador', 'Colaborador (só as próprias horas)'], ['consulta', 'Consulta'], ['executivo', 'Executivo'], ['gerente', 'Gerente'], ['administrador', 'Administrador']];
-const PERFIS_ROT = [['', 'Sem acesso'], ['lider', 'Líder'], ['controller', 'Controller'], ['executivo', 'Executivo'], ['gerente', 'Gerente'], ['admin', 'Administrador']];
-const BASE_REGIONAL = { Floriano: 'Floriano', 'Bom Jesus': 'Floriano', 'São Raimundo Nonato': 'Floriano', Picos: 'Picos', Oeiras: 'Picos', 'AT Sul': 'AT Sul' };
-const FUNCAO_PERFIL = { 'Líder': 'lider', Controller: 'controller', Executivo: 'executivo', Gerente: 'gerente' };
-// perfil sugerido no BH para quem pediu acesso
-const bhSugerido = (funcao, matricula) => ({ Colaborador: 'colaborador', Executivo: 'executivo', Gerente: 'gerente' }[funcao] || (matricula ? 'colaborador' : 'consulta'));
-const normNome = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
-const normMatr = (t) => String(t || '').replace(/\D/g, '').replace(/^0+/, '');
-let COLABS = null; // cadastros do BH (para ligar o login)
-async function carregarColaboradores() {
-  if (COLABS) return COLABS;
-  const { data, error } = await sb.rpc('portal_listar_colaboradores');
-  COLABS = error ? [] : data;
-  return COLABS;
-}
-
 async function carregarUnidades() {
   const { data, error } = await sb.from('unidade').select('id,nome,tipo,pai_id,ativa').order('id');
   if (error) throw error;
@@ -228,235 +167,22 @@ async function carregarUnidades() {
   });
 }
 
+// O cadastro de pessoas e os pedidos de acesso agora ficam na Central de Manutenção
+// (a Central grava nas mesmas tabelas: rotina_usuarios e usuario_perfil).
 Paginas.pessoas = async (alvo) => {
-  if (/pedidos/.test(location.hash)) stPes.aba = 'pedidos';
-  const { count: pend } = await sb.from('rotina_solicitacoes').select('id', { count: 'exact', head: true }).eq('status', 'pendente');
+  const n = await contarPedidosAcesso();
   alvo.innerHTML = `
-    <div class="pagina-cab"><div><h1>Pessoas e acessos</h1><p>Um cadastro só: o que cada pessoa pode ver no Banco de Horas e no ${NOME_ROTINA}</p></div>
-      <button class="btn btn-primario" id="ps-novo">${ic('mais')} Nova pessoa</button></div>
-    <div class="abas"><button data-aba="pessoas" class="${stPes.aba === 'pessoas' ? 'ativo' : ''}">${ic('usuarios')} Pessoas</button>
-      <button data-aba="pedidos" class="${stPes.aba === 'pedidos' ? 'ativo' : ''}">${ic('chave')} Pedidos de acesso${pend ? ` <b class="nav-badge">${pend}</b>` : ''}</button></div>
-    <div id="ps-corpo"></div>`;
-  alvo.querySelectorAll('.abas button').forEach((b) => b.onclick = () => { stPes.aba = b.dataset.aba; history.replaceState(null, '', '#/pessoas'); Paginas.pessoas(alvo); });
-  const corpo = alvo.querySelector('#ps-corpo');
-  carregando(corpo);
-  const [unidades] = await Promise.all([carregarUnidades(), carregarColaboradores()]);
-  const recarregar = () => { atualizarBadgePedidos(); COLABS = null; return carregarColaboradores().then(() => Paginas.pessoas(alvo)); };
-  alvo.querySelector('#ps-novo').onclick = () => modalPessoa(null, unidades, recarregar);
-  if (stPes.aba === 'pedidos') return pesPedidos(corpo, unidades, recarregar);
-  return pesLista(corpo, unidades, recarregar);
+    <div class="pagina-cab"><div><h1>Pessoas e acessos</h1><p>O cadastro agora fica na Central de Manutenção</p></div></div>
+    <div class="card" style="max-width:760px">
+      <div class="card-tit">Um cadastro só para todos os sistemas</div>
+      <p style="margin:6px 0 14px">Quem entra, o perfil na Rotina e no Banco de Horas, a ligação com a matrícula e os pedidos de acesso
+        passaram para a <b>Central de Manutenção</b>, junto com Reclamações e o jurídico. Nada do que já estava cadastrado mudou:
+        a Central grava no mesmo lugar que esta tela gravava.</p>
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <a class="btn btn-primario" href="${centralURL('#/admin/pessoas')}" target="_blank" rel="noopener">${ic('usuarios')} Pessoas e acessos na Central</a>
+        <a class="btn" href="${centralURL('#/admin/pedidos')}" target="_blank" rel="noopener">${ic('chave')} Pedidos de acesso${n ? ` <b class="nav-badge">${n}</b>` : ''}</a></div>
+      <p class="small muted" style="margin:14px 0 0">Quem pede acesso pela tela de login deste painel continua podendo pedir: o pedido aparece na Central.</p></div>`;
 };
-
-async function pesLista(corpo, unidades, recarregar) {
-  const { data, error } = await sb.rpc('portal_listar_pessoas');
-  if (error) throw error;
-  const rotBH = (p) => p.bh_perfil && p.bh_ativo ? `${PERFIL_BH_ROT[p.bh_perfil]}${p.bh_perfil === 'colaborador' ? '' : p.bh_unidade ? ' · ' + p.bh_unidade : p.bh_perfil === 'administrador' || p.bh_perfil === 'gerente' ? ' · tudo' : ''}` : '';
-  const rotRot = (p) => p.rot_perfil && p.rot_ativo ? `${PERFIL_ROT[p.rot_perfil]}${p.rot_base ? ' · ' + p.rot_base : p.rot_regional ? ' · Regional ' + p.rot_regional : ''}` : '';
-  const situacao = (p) => !p.tem_login ? '<span class="selo s-pendente">Sem login</span>'
-    : p.bloqueado ? '<span class="selo s-nao_concluido">Bloqueado</span>'
-    : !p.ultimo_acesso ? '<span class="selo s-em_andamento">Nunca entrou</span>'
-    : `<span class="small muted">${fmtDataHora(p.ultimo_acesso)}</span>`;
-  const desenhar = () => {
-    const b = stPes.busca.trim().toLowerCase();
-    const lista = data.filter((p) => (!b || `${p.nome} ${p.email}`.toLowerCase().includes(b))
-      && ((!stPes.filtro && (rotBH(p) || rotRot(p))) || stPes.filtro === 'todos' || (stPes.filtro === 'bh' && rotBH(p)) || (stPes.filtro === 'rot' && rotRot(p)) || (stPes.filtro === 'sem' && !rotBH(p) && !rotRot(p)) || (stPes.filtro === 'nunca' && p.tem_login && !p.ultimo_acesso)));
-    corpo.querySelector('#ps-tab').innerHTML = lista.length ? `<div class="tabela-wrap"><table class="tabela"><thead><tr><th>Nome</th><th>Banco de Horas</th><th>Rotina</th><th>Último acesso</th><th></th></tr></thead><tbody>
-      ${lista.map((p) => `<tr class="clicavel" data-email="${esc(p.email)}">
-        <td><div style="display:flex;gap:10px;align-items:center"><div class="avatar" style="width:30px;height:30px;font-size:11px;background:${rotBH(p) || rotRot(p) ? '#2B3F55' : '#B8C3CF'}">${esc(iniciais(p.nome))}</div><div><b>${esc(p.nome)}</b><div class="small muted">${esc(p.email)}</div></div></div></td>
-        <td>${rotBH(p) ? `<span class="chip" style="background:#E6EFF6;color:#24577D">${esc(rotBH(p))}</span>` : '<span class="small muted">—</span>'}${p.matricula ? `<div class="small muted">matrícula ${esc(p.matricula)}</div>` : ''}</td>
-        <td>${rotRot(p) ? `<span class="chip ouro">${esc(rotRot(p))}</span>${p.rot_segue === false ? ' <span class="small muted">sem rotina</span>' : ''}` : '<span class="small muted">—</span>'}</td>
-        <td class="nowrap">${situacao(p)}</td>
-        <td class="r"><button class="icone-btn" title="Editar">${ic('editar')}</button></td></tr>`).join('')}</tbody></table></div>`
-      : `<div class="card">${vazio('Ninguém encontrado.', 'usuarios')}</div>`;
-    corpo.querySelectorAll('tr[data-email]').forEach((tr) => tr.onclick = () => modalPessoa(data.find((p) => p.email === tr.dataset.email), unidades, recarregar));
-  };
-  corpo.innerHTML = `<div class="card" style="margin-bottom:14px"><div class="filtros">
-      <div class="campo largo"><label>Buscar</label><input class="input" id="ps-busca" placeholder="Nome ou e-mail" value="${esc(stPes.busca)}"></div>
-      <div class="campo"><label>Mostrar</label><select class="input" id="ps-filtro">
-        ${[['', 'Com acesso'], ['bh', 'Com Banco de Horas'], ['rot', 'Com Rotina'], ['nunca', 'Nunca entraram'], ['sem', 'Acesso removido'], ['todos', 'Todos']].map(([k, r]) => `<option value="${k}" ${stPes.filtro === k ? 'selected' : ''}>${r}</option>`).join('')}</select></div>
-      <div class="acoes-filtro small muted" style="align-self:center">${data.length} pessoa(s)</div></div></div>
-    <div id="ps-tab"></div>`;
-  let t; corpo.querySelector('#ps-busca').oninput = (e) => { clearTimeout(t); t = setTimeout(() => { stPes.busca = e.target.value; desenhar(); }, 200); };
-  corpo.querySelector('#ps-filtro').onchange = (e) => { stPes.filtro = e.target.value; desenhar(); };
-  desenhar();
-}
-
-// Cadastro de uma pessoa nos dois sistemas. p = linha de portal_listar_pessoas, ou null (nova)
-// pedido = pedido de acesso sendo aprovado (opcional)
-const temAlgum = (p) => !!p && (p.bh_ativo || p.rot_ativo);
-function modalPessoa(p, unidades, recarregar, pedido = null) {
-  const nova = !p;
-  const h = hojeSP();
-  const sist = pedido?.sistemas || [];
-  const v = {
-    nome: p?.nome || pedido?.nome || '', email: p?.email || pedido?.email || '',
-    bh: p?.bh_ativo ? p.bh_perfil : (pedido && sist.includes('bh') ? bhSugerido(pedido.funcao, pedido.matricula) : ''),
-    bhUnid: p?.bh_unidade_id || (pedido && sist.includes('bh') ? unidades.find((u) => u.nome === pedido.base)?.id : '') || '',
-    rot: p?.rot_ativo ? p.rot_perfil : (pedido && sist.includes('rotina') ? FUNCAO_PERFIL[pedido.funcao] || 'lider' : ''),
-    reg: p?.rot_regional || (pedido ? BASE_REGIONAL[pedido.base] || '' : ''),
-    base: p?.rot_base || (pedido && BASE_REGIONAL[pedido.base] ? pedido.base : ''),
-    segue: p ? p.rot_segue !== false : true,
-    inicio: p?.rot_inicio || h,
-    colab: p?.colaborador_id || '',
-  };
-  // ligação com o cadastro do BH: a que já existe, a matrícula do pedido ou o mesmo nome
-  const colabs = COLABS || [];
-  if (!v.colab && pedido?.matricula) v.colab = colabs.find((c) => normMatr(c.matricula) === normMatr(pedido.matricula))?.id || '';
-  const sugerido = !v.colab && v.nome ? colabs.find((c) => normNome(c.nome) === normNome(v.nome)) : null;
-  if (sugerido) v.colab = sugerido.id;
-  const opcoes = (lista, sel) => lista.map(([k, r]) => `<option value="${k}" ${String(sel) === String(k) ? 'selected' : ''}>${r}</option>`).join('');
-  const m = abrirModal({
-    titulo: pedido ? 'Aprovar pedido de acesso' : nova ? 'Nova pessoa' : 'Editar acessos',
-    largo: true,
-    corpo: `${pedido ? `<div class="alerta info" style="margin:0 0 12px">${ic('info')}<div>Pediu: <b>${sist.map((s) => s === 'bh' ? 'Banco de Horas' : NOME_ROTINA).join(' e ')}</b> · ${esc(pedido.base || '')} · ${esc(pedido.funcao || '')}${pedido.matricula ? ` · matrícula ${esc(pedido.matricula)}` : ''}${pedido.observacao ? ` · “${esc(pedido.observacao)}”` : ''}</div></div>` : ''}
-      <div class="linha-campos"><div class="campo"><label>Nome</label><input class="input" id="pp-nome" value="${esc(v.nome)}"></div>
-        <div class="campo"><label>E-mail corporativo</label><input class="input" id="pp-email" type="email" value="${esc(v.email)}" ${nova && !pedido ? '' : 'readonly style="background:#F7F9FB"'} placeholder="nome@${esc(CONFIG.DOMINIO_EMAIL)}"></div></div>
-      <div class="grade g2 mt">
-        <div class="card" style="box-shadow:none;border-top:3px solid #2F6F9F"><div class="card-tit">Banco de Horas</div><div class="card-sub">O que a pessoa enxerga e pode fazer no BH</div>
-          <div class="campo"><label>Perfil</label><select class="input" id="pp-bh">${opcoes(PERFIS_BH, v.bh)}</select></div>
-          <div class="campo" id="pp-bh-esc"><label>Enxerga</label><select class="input" id="pp-bh-unid"><option value="">Toda a gerência</option>${unidades.filter((u) => u.tipo !== 'gerencia').map((u) => `<option value="${u.id}" ${String(v.bhUnid) === String(u.id) ? 'selected' : ''}>${esc(u.rotulo)}</option>`).join('')}</select></div>
-          <div class="small muted mt-s">Colaborador vê as próprias horas e pede folga · Consulta só olha · Executivo programa e aprova folgas do escopo · Gerente vê tudo e aprova · Administrador mexe em tudo.</div></div>
-        <div class="card" style="box-shadow:none;border-top:3px solid #C8962E;margin-top:0"><div class="card-tit">${NOME_ROTINA}</div><div class="card-sub">Rotina diária, auditoria e relatórios</div>
-          <div class="campo"><label>Perfil</label><select class="input" id="pp-rot">${opcoes(PERFIS_ROT, v.rot)}</select></div>
-          <div class="linha-campos" id="pp-rot-loc"><div class="campo"><label>Regional</label><select class="input" id="pp-reg"><option value="">—</option>${REGIONAIS.map((r) => `<option ${v.reg === r ? 'selected' : ''}>${r}</option>`).join('')}</select></div>
-            <div class="campo"><label>Base</label><select class="input" id="pp-base"></select></div></div>
-          <div class="linha-campos" id="pp-rot-mais"><div class="campo"><label>Início da rotina</label><input class="input" id="pp-inicio" type="date" value="${v.inicio}"></div>
-            <div class="campo"><label>&nbsp;</label><label class="check"><input type="checkbox" id="pp-segue" ${v.segue ? 'checked' : ''}> Tem rotina diária</label></div></div>
-          <div class="small muted mt-s">Controller vê só os dados dele · Líder vê os dele e os dos controllers da base · Executivo vê a regional · Gerente e Administrador veem tudo.</div></div>
-      </div>
-      <div class="card mt" style="box-shadow:none;border-top:3px solid #5E7489"><div class="card-tit">Cadastro no Banco de Horas</div>
-        <div class="card-sub">Liga o login às horas da pessoa: ela vê o próprio saldo e pede folga, e a folga aprovada vira ausência na Rotina.${sugerido ? ' <b>Sugerido pelo nome: confira.</b>' : ''}</div>
-        <div class="linha-campos"><div class="campo"><label>Buscar</label><input class="input" id="pp-colab-busca" placeholder="Nome ou matrícula"></div>
-          <div class="campo"><label>Pessoa no BH</label><select class="input" id="pp-colab"></select></div></div></div>
-      <div class="small muted mt"><b>Remover acesso</b> bloqueia o login e guarda o histórico (dá para liberar de novo). <b>Excluir</b> apaga o cadastro e o login de vez: use para e-mail cadastrado errado.</div>`,
-    rodape: `${p ? `<button class="btn btn-perigo" id="pp-excluir" title="Apaga o cadastro e o login (para e-mail cadastrado errado)">${ic('lixo')} Excluir</button>` : ''}
-      ${temAlgum(p) ? `<button class="btn" id="pp-remover" title="Tira o acesso aos dois sistemas e bloqueia o login, mantendo o histórico">${ic('x')} Remover acesso</button>` : ''}
-      ${p?.tem_login ? `<button class="btn" id="pp-senha" style="margin-right:auto" title="Para quem esqueceu a senha">${ic('chave')} Gerar senha provisória</button>` : '<span style="margin-right:auto"></span>'}
-      <button class="btn" data-fechar>Cancelar</button><button class="btn btn-primario" id="pp-ok">${ic('check')} ${pedido ? 'Aprovar e liberar' : 'Salvar'}</button>`,
-  });
-  const reg = m.querySelector('#pp-reg'); const base = m.querySelector('#pp-base');
-  const preencheBases = () => { base.innerHTML = `<option value="">—</option>${(BASES[reg.value] || []).map((x) => `<option ${v.base === x ? 'selected' : ''}>${x}</option>`).join('')}`; };
-  reg.onchange = () => { v.base = ''; preencheBases(); };
-  preencheBases();
-  const selColab = m.querySelector('#pp-colab');
-  const listaColabs = () => {
-    const b = normNome(m.querySelector('#pp-colab-busca').value);
-    const atual = selColab.value || String(v.colab || '');
-    const l = colabs.filter((c) => !b || normNome(c.nome).includes(b) || normMatr(c.matricula).includes(normMatr(b) || '#') || String(c.id) === atual);
-    selColab.innerHTML = `<option value="">Nenhum</option>${l.slice(0, 300).map((c) => `<option value="${c.id}" ${String(c.id) === atual ? 'selected' : ''}>${esc(c.matricula)} · ${esc(c.nome)} · ${esc(c.base)}${c.ativo ? '' : ' (inativo)'}</option>`).join('')}`;
-  };
-  m.querySelector('#pp-colab-busca').oninput = listaColabs; listaColabs();
-  const ajusta = () => {
-    const bh = m.querySelector('#pp-bh').value; const rot = m.querySelector('#pp-rot').value;
-    m.querySelector('#pp-bh-esc').classList.toggle('oculto', !bh || bh === 'administrador' || bh === 'gerente' || bh === 'colaborador');
-    m.querySelector('#pp-rot-loc').classList.toggle('oculto', !rot || rot === 'gerente' || rot === 'admin');
-    m.querySelector('#pp-rot-mais').classList.toggle('oculto', !rot);
-  };
-  m.querySelector('#pp-bh').onchange = ajusta; m.querySelector('#pp-rot').onchange = ajusta; ajusta();
-
-  const bs = m.querySelector('#pp-senha');
-  if (bs) bs.onclick = async () => {
-    if (!(await confirmar(`Gerar uma nova senha provisória para ${esc(v.nome)}? A senha atual deixa de valer nos dois sistemas.`))) return;
-    try { const r = await chamarFuncaoAcesso({ acao: 'nova_senha', email: v.email }); mostrarAcesso(v.nome, v.email, r); }
-    catch (e) { toast(erroMsg(e), 'erro'); }
-  };
-
-  m.querySelector('#pp-excluir')?.addEventListener('click', async (ev) => {
-    if (p.email === App.pessoa.email) return toast('Você não pode excluir o seu próprio cadastro.', 'erro');
-    if (!(await confirmar(`Excluir <b>${esc(p.nome || p.email)}</b> (${esc(p.email)}) de vez? O cadastro e o login somem da lista. Use para e-mail cadastrado errado. Se a pessoa já tiver registros na Rotina, o painel não deixa excluir: aí use “Remover acesso”.`, { ok: 'Excluir', perigo: true }))) return;
-    ev.target.disabled = true;
-    try {
-      await chamarFuncaoAcesso({ acao: 'excluir', email: p.email });
-      fecharModal(); toast('Cadastro excluído.', 'ok'); await recarregar();
-    } catch (e) { toast(erroMsg(e), 'erro'); ev.target.disabled = false; }
-  });
-  m.querySelector('#pp-remover')?.addEventListener('click', async (ev) => {
-    if (p.email === App.pessoa.email) return toast('Você não pode remover o seu próprio acesso.', 'erro');
-    if (!(await confirmar(`Remover o acesso de <b>${esc(p.nome)}</b>? Ele deixa de entrar no painel (Banco de Horas e Rotina). O histórico dele continua guardado e dá para liberar de novo depois, abrindo o cadastro em “Mostrar: Acesso removido”.`, { ok: 'Remover acesso', perigo: true }))) return;
-    ev.target.disabled = true;
-    try {
-      await chamarFuncaoAcesso({ acao: 'salvar_pessoa', pessoa: { nome: p.nome, email: p.email, colaborador_id: null, bh: null, rotina: null } });
-      fecharModal(); toast('Acesso removido.', 'ok'); await recarregar();
-    } catch (e) { toast(erroMsg(e), 'erro'); ev.target.disabled = false; }
-  });
-  m.querySelector('#pp-ok').onclick = async (ev) => {
-    const bh = m.querySelector('#pp-bh').value; const rot = m.querySelector('#pp-rot').value;
-    const pessoa = {
-      nome: m.querySelector('#pp-nome').value.trim(),
-      email: m.querySelector('#pp-email').value.trim().toLowerCase(),
-      colaborador_id: Number(selColab.value) || null,
-      bh: bh ? { perfil: bh, unidade_id: (bh === 'administrador' || bh === 'gerente' || bh === 'colaborador') ? null : Number(m.querySelector('#pp-bh-unid').value) || null } : null,
-      rotina: rot ? {
-        perfil: rot, regional: (rot === 'gerente' || rot === 'admin') ? null : reg.value || null, base: (rot === 'gerente' || rot === 'admin') ? null : base.value || null,
-        segue_rotina: m.querySelector('#pp-segue').checked, inicio_rotina: m.querySelector('#pp-inicio').value || h,
-      } : null,
-    };
-    if (!pessoa.nome || !pessoa.email) return toast('Preencha nome e e-mail.', 'erro');
-    if (pessoa.bh && ['executivo', 'consulta'].includes(bh) && !pessoa.bh.unidade_id) return toast('No Banco de Horas, executivo e consulta precisam de uma regional, base ou equipe.', 'erro');
-    if (bh === 'colaborador' && !pessoa.colaborador_id) return toast('Para o perfil Colaborador, escolha o cadastro da pessoa no Banco de Horas.', 'erro');
-    if (['lider', 'controller'].includes(rot) && (!pessoa.rotina.regional || !pessoa.rotina.base)) return toast('Na Rotina, líder e controller precisam de regional e base.', 'erro');
-    if (rot === 'executivo' && !pessoa.rotina.regional) return toast('Na Rotina, executivo precisa de regional.', 'erro');
-    if (!pessoa.bh && !pessoa.rotina && nova) return toast('Escolha o acesso a pelo menos um sistema.', 'erro');
-    if (!pessoa.email.endsWith('@' + CONFIG.DOMINIO_EMAIL) && !(await confirmar(`O e-mail não termina com @${esc(CONFIG.DOMINIO_EMAIL)}. Salvar mesmo assim?`))) return;
-    if (!pessoa.bh && !pessoa.rotina && !(await confirmar(`${esc(pessoa.nome)} vai ficar sem acesso aos dois sistemas e o login será bloqueado. Continuar?`, { ok: 'Bloquear', perigo: true }))) return;
-    ev.target.disabled = true; ev.target.innerHTML = '<span class="spinner pequeno"></span> Salvando...';
-    try {
-      const r = pedido
-        ? await chamarFuncaoAcesso({ acao: 'aprovar', id: pedido.id, pessoa })
-        : await chamarFuncaoAcesso({ acao: 'salvar_pessoa', pessoa });
-      await recarregar();
-      if (r.criado || pedido || nova) mostrarAcesso(pessoa.nome, pessoa.email, r);
-      else toast('Acessos salvos.', 'ok');
-      if (App.pessoa.email === pessoa.email) await carregarCadastros();
-    } catch (e) { toast(erroMsg(e), 'erro'); ev.target.disabled = false; ev.target.innerHTML = `${ic('check')} ${pedido ? 'Aprovar e liberar' : 'Salvar'}`; }
-  };
-}
-
-async function pesPedidos(corpo, unidades, recarregar) {
-  const { data, error } = await sb.from('rotina_solicitacoes').select('*').order('criado_em', { ascending: false }).limit(200);
-  if (error) throw error;
-  const pend = data.filter((p) => p.status === 'pendente');
-  const hist = data.filter((p) => p.status !== 'pendente').slice(0, 50);
-  const sistemas = (p) => (p.sistemas || ['rotina']).map((s) => s === 'bh' ? '<span class="chip" style="background:#E6EFF6;color:#24577D">Banco de Horas</span>' : '<span class="chip ouro">Rotina</span>').join(' ');
-  corpo.innerHTML = `
-    <div class="alerta info" style="margin:0 0 14px">${ic('info')}<div>As pessoas pedem acesso em <b>“Solicitar acesso”</b>, na tela de login. Ao aprovar, você confere os acessos e o sistema cria o login com uma senha provisória (quem já tinha login continua com a mesma senha).</div></div>
-    <div class="card"><div class="card-tit">Aguardando aprovação (${pend.length})</div>
-      ${pend.length ? `<div class="tabela-wrap mt-s"><table class="tabela"><thead><tr><th>Pedido em</th><th>Nome</th><th>Base · função</th><th>Quer acessar</th><th>Observação</th><th></th></tr></thead><tbody>
-        ${pend.map((p) => `<tr><td class="small nowrap">${fmtDataHora(p.criado_em)}</td><td><b>${esc(p.nome)}</b><div class="small muted">${esc(p.email)}</div></td><td>${esc(p.base || '—')} · ${esc(p.funcao || '—')}${p.matricula ? `<div class="small muted">matrícula ${esc(p.matricula)}</div>` : ''}</td><td>${sistemas(p)}</td><td class="small">${esc(p.observacao || '')}</td>
-          <td class="r nowrap"><button class="btn btn-peq btn-primario" data-aprovar="${p.id}">${ic('check')} Aprovar</button> <button class="btn btn-peq btn-perigo" data-recusar="${p.id}">${ic('x')} Recusar</button></td></tr>`).join('')}</tbody></table></div>`
-        : vazio('Nenhum pedido aguardando.', 'chave')}</div>
-    ${hist.length ? `<div class="card mt"><div class="card-tit">Já decididos</div><div class="tabela-wrap mt-s"><table class="tabela"><thead><tr><th>Pedido em</th><th>Nome</th><th>Quer acessar</th><th>Situação</th><th>Por</th></tr></thead><tbody>
-      ${hist.map((p) => `<tr><td class="small nowrap">${fmtDataHora(p.criado_em)}</td><td>${esc(p.nome)}<div class="small muted">${esc(p.email)}</div></td><td>${sistemas(p)}</td>
-        <td>${p.status === 'aprovada' ? '<span class="selo s-concluido">Aprovado</span>' : `<span class="selo s-nao_concluido" title="${esc(p.motivo || '')}">Recusado</span>`}</td>
-        <td class="small muted">${esc(p.decidido_por || '')} · ${fmtDataHora(p.decidido_em)}</td></tr>`).join('')}</tbody></table></div></div>` : ''}`;
-  corpo.querySelectorAll('[data-aprovar]').forEach((b) => b.onclick = async () => {
-    const pedido = pend.find((x) => x.id === Number(b.dataset.aprovar));
-    // se a pessoa já existe (ex.: já usa o BH), parte do cadastro dela
-    const { data: lista } = await sb.rpc('portal_listar_pessoas');
-    const existe = (lista || []).find((x) => x.email === pedido.email) || null;
-    modalPessoa(existe, unidades, recarregar, pedido);
-    if (existe) {
-      // acrescenta o que foi pedido sem tirar o que já tem
-      const m = document.querySelector('.modal');
-      if ((pedido.sistemas || []).includes('rotina') && !existe.rot_ativo) m.querySelector('#pp-rot').value = FUNCAO_PERFIL[pedido.funcao] || 'lider';
-      if ((pedido.sistemas || []).includes('bh') && !existe.bh_ativo) m.querySelector('#pp-bh').value = bhSugerido(pedido.funcao, pedido.matricula);
-      m.querySelector('#pp-rot').dispatchEvent(new Event('change'));
-    }
-  });
-  corpo.querySelectorAll('[data-recusar]').forEach((b) => b.onclick = () => {
-    const p = pend.find((x) => x.id === Number(b.dataset.recusar));
-    const m = abrirModal({
-      titulo: 'Recusar pedido',
-      corpo: `<p style="margin-top:0"><b>${esc(p.nome)}</b> · ${esc(p.email)}</p><div class="campo"><label>Motivo (opcional, só para registro)</label><input class="input" id="rc-motivo"></div>`,
-      rodape: '<button class="btn" data-fechar>Cancelar</button><button class="btn btn-perigo" id="rc-ok">Recusar</button>',
-    });
-    m.querySelector('#rc-ok').onclick = async () => {
-      const { error: e } = await sb.rpc('rotina_recusar_solicitacao', { p_id: p.id, p_motivo: m.querySelector('#rc-motivo').value });
-      if (e) return toast(erroMsg(e), 'erro');
-      fecharModal(); toast('Pedido recusado.'); recarregar();
-    };
-  });
-}
 
 /* ---------- Feriados (um calendário para os dois sistemas) ---------- */
 Paginas.feriados = async (alvo) => {

@@ -321,9 +321,18 @@ function marcarBadge(id, n, titulo) {
   const el = document.getElementById(id); if (!el) return;
   el.textContent = n || ''; el.classList.toggle('oculto', !n); el.title = n ? titulo : '';
 }
-async function atualizarBadgePedidos() {
+// endereço da Central de Manutenção (o cadastro de pessoas e os pedidos de acesso ficam lá)
+function centralURL(rota = '') { return (CONFIG.CENTRAL_URL || '../central-manutencao/') + rota; }
+// pedidos de acesso pendentes na Central (inclui os feitos na tela de login deste painel)
+async function contarPedidosAcesso() {
+  const { data, error } = await sb.rpc('central_listar_pedidos');
+  if (!error) return new Set((data || []).map((x) => (['rotina', 'bh'].includes(x.sistema) ? 'rh:' + x.email : x.id))).size;
   const { count } = await sb.from('rotina_solicitacoes').select('id', { count: 'exact', head: true }).eq('status', 'pendente');
-  marcarBadge('badge-pedidos', count, `${count} pedido(s) de acesso aguardando`);
+  return count || 0;
+}
+async function atualizarBadgePedidos() {
+  const count = await contarPedidosAcesso();
+  marcarBadge('badge-pedidos', count, `${count} pedido(s) de acesso aguardando na Central`);
 }
 // correções de apontamento esperando a minha decisão
 async function contarCorrecoes() {
